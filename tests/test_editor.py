@@ -1,6 +1,7 @@
 import json
 import re
 
+import pytest
 from conftest import FakeLLMClient, make_finding, raw_finding, submit_report, tool_call
 
 from pr_reviewer.editor import (
@@ -221,3 +222,98 @@ async def test_rejected_blocking_finding_stays_in_the_report(context, tools):
         "rejected by editor: duplicate",
         "rejected by editor: unrelated",
     ]
+
+
+TEST_EVIDENCE = 'assert find_user(conn, "alice")'
+
+
+def coverage_finding(**overrides):
+    values = {
+        "reviewer": "tests",
+        "file": "tests/test_app.py",
+        "line": 5,
+        "severity": "medium",
+        "title": "Test never checks the query result",
+        "evidence": TEST_EVIDENCE,
+    }
+    values.update(overrides)
+    return make_finding(**values)
+
+
+def test_tests_reviewer_may_cite_an_unchanged_test_file(repo_tools):
+    context = repo_tools.context
+    assert context.file("tests/test_app.py") is None
+    finding = coverage_finding()
+    reader = repo_tools.try_read_source
+    assert unsupported_reason(finding, context, read_source=reader) is None
+
+
+def test_other_reviewers_still_need_a_changed_file(repo_tools):
+    context = repo_tools.context
+    for reviewer in ("security", "correctness"):
+        finding = coverage_finding(reviewer=reviewer)
+        reason = unsupported_reason(
+            finding, context, read_source=repo_tools.try_read_source
+        )
+        assert reason == "file is not part of the diff"
+
+
+def test_unchanged_file_grounding_needs_a_reader(repo_tools):
+    assert (
+        unsupported_reason(coverage_finding(), repo_tools.context)
+        == "file is not part of the diff"
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"file": "tests/missing.py"}, "file is not part of the diff"),
+        ({"file": "old.py"}, "file is not part of the diff"),
+        ({"file": ".env"}, "file is not part of the diff"),
+        ({"file": "../outside.py"}, "file is not part of the diff"),
+        ({"line": 99}, "line 99 is past the end of tests/test_app.py"),
+        ({"evidence": "made up code"}, "evidence does not appear in the source"),
+    ],
+)
+def test_unchanged_file_grounding_rejects_bad_citations(
+    repo_tools, overrides, reason
+):
+    finding = coverage_finding(**overrides)
+    reader = repo_tools.try_read_source
+    assert unsupported_reason(finding, repo_tools.context, read_source=reader) == reason
+
+
+def test_rules_editor_keeps_unchanged_test_finding(repo_tools):
+    result = ReviewResult(findings=[coverage_finding()])
+    report = consolidate(result, repo_tools.context, repo_tools.try_read_source)
+    assert [f.finding.file for f in report.findings] == ["tests/test_app.py"]
+    assert report.filtered == []
+    assert consolidate(result, repo_tools.context).findings == []
+
+
+async def test_editor_agent_keeps_unchanged_test_finding(repo_tools):
+    fields = coverage_finding().model_dump(exclude={"reviewer"})
+    edited = {**raw_finding(**fields), "source_ids": [1]}
+    client = FakeLLMClient({"editor": [submit_report([edited])]})
+    result = ReviewResult(findings=[coverage_finding()])
+    report = await edit_with_agent(result, repo_tools.context, client, repo_tools)
+
+    assert report.errors == []
+    assert [f.finding.file for f in report.findings] == ["tests/test_app.py"]
+    assert report.findings[0].reviewers == ["tests"]
+
+
+async def test_merged_finding_with_a_tests_source_keeps_the_test_location(repo_tools):
+    from_tests = coverage_finding()
+    from_security = make_finding(reviewer="security", title="Weak test for injection")
+    edited = {
+        **raw_finding(**from_tests.model_dump(exclude={"reviewer"})),
+        "source_ids": [1, 2],
+    }
+    client = FakeLLMClient({"editor": [submit_report([edited])]})
+    result = ReviewResult(findings=[from_tests, from_security])
+    report = await edit_with_agent(result, repo_tools.context, client, repo_tools)
+
+    assert [f.finding.file for f in report.findings] == ["tests/test_app.py"]
+    assert report.findings[0].reviewers == ["security", "tests"]

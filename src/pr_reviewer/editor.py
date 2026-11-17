@@ -7,6 +7,7 @@ fails, the rule-based merge is used instead.
 
 import json
 import re
+from collections.abc import Callable
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -56,13 +57,41 @@ def _evidence_supported(evidence: str, haystacks: list[str]) -> bool:
     return False
 
 
+SourceReader = Callable[[str], str | None]
+
+
+def _unchanged_file_reason(
+    finding: Finding, read_source: SourceReader | None
+) -> str | None:
+    """Ground a finding that cites a file the change did not touch.
+
+    Only the tests reviewer may do this, because its findings are often about
+    existing tests ("this test no longer asserts anything"). The file must
+    exist at the head revision, and the quote must appear in it.
+    """
+    not_in_diff = "file is not part of the diff"
+    if finding.reviewer != "tests" or read_source is None:
+        return not_in_diff
+    source = read_source(finding.file)
+    if source is None:
+        return not_in_diff
+    if finding.line > len(source.splitlines()):
+        return f"line {finding.line} is past the end of {finding.file}"
+    if not _evidence_supported(finding.evidence, [_normalize(source)]):
+        return "evidence does not appear in the source"
+    return None
+
+
 def unsupported_reason(
-    finding: Finding, context: ReviewContext, line_tolerance: int = 3
+    finding: Finding,
+    context: ReviewContext,
+    line_tolerance: int = 3,
+    read_source: SourceReader | None = None,
 ) -> str | None:
     """Explain why a finding is not grounded in the change, or return None."""
     file = context.file(finding.file)
     if file is None:
-        return "file is not part of the diff"
+        return _unchanged_file_reason(finding, read_source)
     if not file.is_near_change(finding.line, line_tolerance):
         return f"line {finding.line} is not near a changed hunk"
     haystacks = [
@@ -75,12 +104,15 @@ def unsupported_reason(
 
 
 def ground(
-    result: ReviewResult, context: ReviewContext, line_tolerance: int = 3
+    result: ReviewResult,
+    context: ReviewContext,
+    line_tolerance: int = 3,
+    read_source: SourceReader | None = None,
 ) -> tuple[list[Finding], list[FilteredFinding]]:
     supported: list[Finding] = []
     filtered: list[FilteredFinding] = []
     for finding in result.findings:
-        reason = unsupported_reason(finding, context, line_tolerance)
+        reason = unsupported_reason(finding, context, line_tolerance, read_source)
         if reason is None:
             supported.append(finding)
         else:
@@ -147,9 +179,13 @@ def _report(
     )
 
 
-def consolidate(result: ReviewResult, context: ReviewContext) -> Report:
+def consolidate(
+    result: ReviewResult,
+    context: ReviewContext,
+    read_source: SourceReader | None = None,
+) -> Report:
     """Rule-based editor: ground, merge near-identical findings, and order."""
-    supported, filtered = ground(result, context)
+    supported, filtered = ground(result, context, read_source=read_source)
     return _report(result, context, merge_with_rules(supported), filtered)
 
 
@@ -225,7 +261,9 @@ Your job:
   bug or vulnerability in normal use; medium = edge-case defect; low = minor.
 - Write a clear title, explanation, and concrete suggested fix. `file` and
   `line` must point at the changed code, and `evidence` must be an exact
-  verbatim quote of source lines without line numbers or diff markers.
+  verbatim quote of source lines without line numbers or diff markers. The one
+  exception is a test-coverage finding about an existing, unchanged test file:
+  keep that file and line, quoting the test code.
 
 Every candidate id must appear exactly once, in a finding's `source_ids` or in
 `rejected`. Call `{SUBMIT_TOOL_NAME}` exactly once.
@@ -250,6 +288,7 @@ def apply_submission(
     submission: EditorSubmission,
     candidates: dict[int, Finding],
     context: ReviewContext,
+    read_source: SourceReader | None = None,
 ) -> tuple[list[ConsolidatedFinding], list[FilteredFinding]]:
     """Turn the editor's submission into report entries.
 
@@ -277,7 +316,14 @@ def apply_submission(
             reviewer=reviewers[0],
             **edited.model_dump(exclude={"source_ids"}),
         )
-        if unsupported_reason(finding, context) is not None:
+        # The merged finding carries one reviewer name, but any tests source
+        # entitles it to the tests reviewer's grounding rule.
+        probe = (
+            finding.model_copy(update={"reviewer": "tests"})
+            if "tests" in reviewers
+            else finding
+        )
+        if unsupported_reason(probe, context, read_source=read_source) is not None:
             finding = min(sources, key=_severity_rank)
         strongest = min(sources, key=_severity_rank).severity
         if SEVERITY_ORDER.index(finding.severity) > SEVERITY_ORDER.index(strongest):
@@ -324,7 +370,7 @@ async def edit_with_agent(
     max_steps: int = EDITOR_MAX_STEPS,
 ) -> Report:
     """Agent editor; falls back to ``consolidate`` rules if the agent fails."""
-    supported, filtered = ground(result, context)
+    supported, filtered = ground(result, context, read_source=tools.try_read_source)
     if not supported:
         return _report(result, context, [], filtered)
 
@@ -344,7 +390,9 @@ async def edit_with_agent(
     except Exception as exc:  # noqa: BLE001 - any editor failure uses the rules
         error = str(exc) or type(exc).__name__
     else:
-        findings, rejected = apply_submission(submission, candidates, context)
+        findings, rejected = apply_submission(
+            submission, candidates, context, tools.try_read_source
+        )
         report = _report(result, context, findings, filtered + rejected)
         report.usage["editor"] = outcome.usage
         return report

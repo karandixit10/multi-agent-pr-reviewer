@@ -95,7 +95,7 @@ async def _review(
         max_file_chars=args.max_file_chars,
     )
     if args.editor == "rules":
-        return consolidate(result, context)
+        return consolidate(result, context, tools.try_read_source)
     return await edit_with_agent(
         result, context, client, tools, max_steps=args.editor_max_steps
     )

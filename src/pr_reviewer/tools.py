@@ -154,6 +154,13 @@ class RepoTools:
             raise ToolError(f"binary file: {path}")
         return data.decode("utf-8", "replace")
 
+    def try_read_source(self, path: str) -> str | None:
+        """Head-revision text of ``path``, or None if it is missing or off limits."""
+        try:
+            return self._read_source(_clean_path(path))
+        except ToolError:
+            return None
+
     def read_file(
         self, path: str, start_line: int | None = None, end_line: int | None = None
     ) -> str:

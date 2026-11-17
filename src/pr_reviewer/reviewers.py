@@ -42,7 +42,9 @@ Rules:
 - Report only concrete, actionable issues introduced or exposed by the changed
   lines. Do not report style nits or speculative concerns.
 - `file` must be a changed file's path exactly as shown, and `line` a line
-  number in the new version of that file, at or next to a changed line.
+  number in the new version of that file, at or next to a changed line. Only
+  the test-coverage reviewer may cite an unchanged file, as described in its
+  own instructions.
 - `evidence` must be an exact quote of one or more source lines, copied
   verbatim without line numbers or diff markers.
 - Severity: critical = exploitable or data loss; high = likely bug or
@@ -66,8 +68,11 @@ PROMPTS: dict[ReviewerName, str] = {
         "You are a test-coverage reviewer agent. Find the tests for the changed "
         "code and look for changed behavior without tests, tests that do not "
         "assert what they claim, missing edge-case and failure tests, and changes "
-        "that break existing tests. Point at the changed code that lacks "
-        "coverage.\n\n" + _SHARED_RULES
+        "that break existing tests. For missing coverage, point at the changed "
+        "code that lacks it. For a problem in an existing test, you may cite that "
+        "test file even though it is unchanged: read it with the tools and quote "
+        "its code exactly. A deleted test file cannot be cited; point at the "
+        "changed code it used to cover.\n\n" + _SHARED_RULES
     ),
 }
 
