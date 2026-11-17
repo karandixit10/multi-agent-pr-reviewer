@@ -297,7 +297,7 @@ def test_cli_prints_progress_and_summary_to_stderr(git_repo, capsys):
     err = capsys.readouterr().err
     assert "reading diff main...feature" in err
     assert "security reviewer finished" in err
-    assert "done: " in err
+    assert "CHANGES REQUESTED" in err
 
 
 def test_cli_quiet_suppresses_progress(git_repo, capsys):
@@ -398,3 +398,36 @@ def test_verdict_for_clean_and_low_severity_reports():
         ],
     )
     assert "Review suggested" in render_markdown(low)
+
+
+def test_summary_is_plain_without_color_and_ansi_with_it():
+    from pr_reviewer.terminal import render_summary
+
+    report = Report(
+        base="main",
+        head="HEAD",
+        files_reviewed=["app.py"],
+        findings=[ConsolidatedFinding(finding=make_finding(), reviewers=["security"])],
+    )
+    plain = render_summary(report, color=False)
+    assert "\033[" not in plain
+    assert "CHANGES REQUESTED" in plain and "app.py:5" in plain
+    assert "1 high" in plain and "0 critical" in plain
+    assert "\033[" in render_summary(report, color=True)
+
+
+def test_use_color_respects_no_color_and_tty(monkeypatch):
+    import io
+
+    from pr_reviewer.terminal import use_color
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm")
+    assert use_color(Tty()) and not use_color(io.StringIO())
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert not use_color(Tty())

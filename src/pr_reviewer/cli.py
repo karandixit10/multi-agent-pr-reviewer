@@ -21,13 +21,13 @@ from pr_reviewer.llm import MODEL_ENV_VAR, LLMClient
 from pr_reviewer.models import (
     BLOCKING_SEVERITIES,
     REVIEWER_NAMES,
-    SEVERITY_ORDER,
     Report,
     ReviewContext,
 )
 from pr_reviewer.pr_source import fetch_pull_request, parse_pr_ref
 from pr_reviewer.report import render_markdown
 from pr_reviewer.reviewers import DEFAULT_MAX_FILE_CHARS, run_reviewers
+from pr_reviewer.terminal import render_summary, use_color
 from pr_reviewer.tools import RepoTools
 
 EXIT_OK = 0
@@ -134,18 +134,6 @@ def _parser() -> argparse.ArgumentParser:
 def _say(args: argparse.Namespace, message: str) -> None:
     if not args.quiet:
         print(f"pr-review: {message}", file=sys.stderr, flush=True)
-
-
-def summarize(report: Report) -> str:
-    """One line of counts, e.g. ``2 findings (1 high, 1 low)``."""
-    counts = {s: 0 for s in SEVERITY_ORDER}
-    for item in report.findings:
-        counts[item.finding.severity] += 1
-    if not report.findings:
-        return "no findings"
-    parts = ", ".join(f"{n} {s}" for s, n in counts.items() if n)
-    noun = "finding" if len(report.findings) == 1 else "findings"
-    return f"{len(report.findings)} {noun} ({parts})"
 
 
 async def _review(
@@ -341,9 +329,9 @@ def _run(args: argparse.Namespace, client: LLMClient | None) -> int:
     else:
         sys.stdout.write(markdown)
 
-    _say(args, f"done: {summarize(report)}")
-    for reason in report.incomplete_reasons:
-        _say(args, f"warning: {reason}")
+    if not args.quiet:
+        sys.stderr.write(render_summary(report, color=use_color(sys.stderr)))
+        sys.stderr.flush()
     reviewers = set(args.reviewers or REVIEWER_NAMES)
     failed = {e.agent for e in report.errors}
     if context.files and reviewers <= failed:

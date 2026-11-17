@@ -31,16 +31,27 @@ def _not_reviewed(report: Report) -> list[str]:
 BADGES = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "🔵"}
 
 
+def _blocking(report: Report) -> int:
+    return sum(1 for f in report.findings if f.finding.severity in BLOCKING_SEVERITIES)
+
+
+def verdict_level(report: Report) -> str:
+    """``blocking``, ``incomplete``, ``suggested`` or ``clean``."""
+    if _blocking(report):
+        return "blocking"
+    if report.incomplete_reasons:
+        return "incomplete"
+    return "suggested" if report.findings else "clean"
+
+
 def verdict(report: Report) -> str:
     """One-line judgement shown at the top of the report."""
-    blocking = sum(
-        1 for f in report.findings if f.finding.severity in BLOCKING_SEVERITIES
-    )
-    if blocking:
-        return f"❌ **Changes requested**: {blocking} critical/high finding(s)"
-    if report.incomplete_reasons:
+    level = verdict_level(report)
+    if level == "blocking":
+        return f"❌ **Changes requested**: {_blocking(report)} critical/high finding(s)"
+    if level == "incomplete":
         return "⚠️ **Incomplete review**: some reviewers failed, so findings may be missing"
-    if report.findings:
+    if level == "suggested":
         return f"⚠️ **Review suggested**: {len(report.findings)} lower-severity finding(s)"
     return "✅ **No issues found**"
 

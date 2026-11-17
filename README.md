@@ -93,8 +93,9 @@ pr-review --staged                    # what you are about to commit
 pr-review --uncommitted               # working tree, including new files
 ```
 
-Progress and a one-line summary go to stderr while the report goes to stdout or
-`--output`; pass `--quiet` to silence stderr.
+Progress and a colored summary (verdict, severity counts, one line per finding) go
+to stderr while the full report goes to stdout or `--output`. Color is used only
+on a terminal and honours `NO_COLOR`; `--quiet` silences stderr.
 
 A PR argument makes a temporary blobless clone, fetches `refs/pull/<n>/head`
 (fork PRs included) and the PR's base branch, reviews it, and deletes the clone.
