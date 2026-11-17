@@ -326,3 +326,43 @@ def test_cli_staged_reviews_the_index(git_repo, capsys):
 def test_cli_staged_and_uncommitted_conflict(git_repo):
     with pytest.raises(SystemExit):
         main(["--repo", str(git_repo), "--staged", "--uncommitted"])
+
+
+def test_cli_dry_run_lists_files_without_a_model(git_repo, capsys):
+    code = main(cli_args(git_repo, "--dry-run"))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "app.py" in out and "model calls" in out
+
+
+def test_cli_refuses_more_files_than_max_files(git_repo, capsys):
+    code = main(cli_args(git_repo, "--max-files", "1"))
+    assert code == 2
+    assert "--max-files" in capsys.readouterr().err
+
+
+def test_cli_rejects_garbage_pr_argument():
+    with pytest.raises(SystemExit):
+        main(["not-a-pr"])
+
+
+def test_cli_rejects_pr_with_base():
+    with pytest.raises(SystemExit):
+        main(["o/r#1", "--base", "main"])
+
+
+def test_cli_reviews_a_fetched_pull_request(git_repo, monkeypatch, capsys):
+    git(git_repo, "update-ref", "refs/pull/7/head", "feature")
+
+    def fake_fetch(ref, dest):
+        from pr_reviewer.pr_source import fetch_pull_request
+
+        return fetch_pull_request(
+            ref, dest, clone_url=str(git_repo), base_branch="main"
+        )
+
+    monkeypatch.setattr("pr_reviewer.cli.fetch_pull_request", fake_fetch)
+    code = main(["o/r#7", "--dry-run"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "origin/main...pr-7" in out and "app.py" in out

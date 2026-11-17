@@ -3,7 +3,9 @@
 import argparse
 import asyncio
 import os
+import shutil
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -23,6 +25,7 @@ from pr_reviewer.models import (
     Report,
     ReviewContext,
 )
+from pr_reviewer.pr_source import fetch_pull_request, parse_pr_ref
 from pr_reviewer.report import render_markdown
 from pr_reviewer.reviewers import DEFAULT_MAX_FILE_CHARS, run_reviewers
 from pr_reviewer.tools import RepoTools
@@ -31,12 +34,19 @@ EXIT_OK = 0
 EXIT_FINDINGS = 1
 EXIT_ERROR = 2
 EXIT_INCOMPLETE = 3
+DEFAULT_MAX_FILES = 100
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pr-review",
         description="Review a local Git diff with specialized AI agents.",
+    )
+    parser.add_argument(
+        "pr",
+        nargs="?",
+        help="GitHub pull request to review: a URL or owner/repo#123 "
+        "(default: review the local repository)",
     )
     parser.add_argument("--repo", type=Path, default=Path("."), help="repository path")
     parser.add_argument(
@@ -54,6 +64,17 @@ def _parser() -> argparse.ArgumentParser:
         "--uncommitted",
         action="store_true",
         help="review the working tree, including unstaged and new files",
+    )
+    parser.add_argument(
+        "--max-files",
+        type=int,
+        default=DEFAULT_MAX_FILES,
+        help=f"refuse to review more changed files than this (default: {DEFAULT_MAX_FILES})",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show what would be reviewed and a rough size estimate, without calling the model",
     )
     parser.add_argument(
         "--quiet", action="store_true", help="no progress or summary on stderr"
@@ -220,7 +241,43 @@ def _apply_env_file(args: argparse.Namespace) -> None:
 
 
 def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    ref = None
+    if args.pr is not None:
+        ref = parse_pr_ref(args.pr)
+        if ref is None:
+            parser.error("expected a GitHub PR URL or owner/repo#123")
+        if args.staged or args.uncommitted or args.base or args.head != "HEAD":
+            parser.error("a PR cannot be combined with --base, --head, --staged or --uncommitted")
+    if ref is None:
+        return _run(args, client)
+    scratch = Path(tempfile.mkdtemp(prefix="pr-review-"))
+    try:
+        _say(args, f"fetching {ref} from GitHub")
+        try:
+            args.base, args.head = fetch_pull_request(ref, scratch)
+        except GitError as exc:
+            print(f"pr-review: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+        args.repo = scratch
+        return _run(args, client)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _estimate(context: ReviewContext, args: argparse.Namespace) -> str:
+    from pr_reviewer.reviewers import render_context
+
+    prompt_tokens = len(render_context(context, args.max_file_chars)) // 4
+    calls = len(args.reviewers or REVIEWER_NAMES) * args.max_steps + args.editor_max_steps
+    return (
+        f"initial prompt about {prompt_tokens:,} tokens per reviewer; "
+        f"at most {calls} model calls (typically one per reviewer plus a few for the editor)"
+    )
+
+
+def _run(args: argparse.Namespace, client: LLMClient | None) -> int:
     _apply_env_file(args)
     if args.max_steps < 1 or args.editor_max_steps < 1:
         print("pr-review: step limits must be at least 1", file=sys.stderr)
@@ -234,6 +291,25 @@ def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> 
     except GitError as exc:
         print(f"pr-review: {exc}", file=sys.stderr)
         return EXIT_ERROR
+
+    if len(context.files) > args.max_files:
+        print(
+            f"pr-review: {len(context.files)} changed files exceeds --max-files "
+            f"{args.max_files}; raise the limit or review a smaller change",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    if args.dry_run:
+        print(f"{context.base}...{context.head_name}: {len(context.files)} file(s)")
+        for item in context.files:
+            print(f"  {item.path}")
+        for path in context.withheld:
+            print(f"  {path} (withheld: looks like a secrets file)")
+        for skipped in context.skipped:
+            print(f"  {skipped.path} (skipped: {skipped.reason})")
+        if context.files:
+            print(_estimate(context, args))
+        return EXIT_OK
 
     if not context.files:
         report = Report(

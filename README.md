@@ -87,6 +87,8 @@ export ANTHROPIC_BASE_URL=https://<your-bifrost-host>/anthropic
 export ANTHROPIC_API_KEY=sk-bf-...
 export PR_REVIEWER_MODEL=<opus model name from Bifrost>
 pr-review --output report.md          # current branch against the default branch
+pr-review https://github.com/owner/repo/pull/123   # any public PR
+pr-review owner/repo#123              # same, shorthand
 pr-review --staged                    # what you are about to commit
 pr-review --uncommitted               # working tree, including new files
 ```
@@ -94,8 +96,18 @@ pr-review --uncommitted               # working tree, including new files
 Progress and a one-line summary go to stderr while the report goes to stdout or
 `--output`; pass `--quiet` to silence stderr.
 
+A PR argument makes a temporary blobless clone, fetches `refs/pull/<n>/head`
+(fork PRs included) and the PR's base branch, reviews it, and deletes the clone.
+Nothing from the PR is checked out or run. Only public GitHub repositories are
+supported; `GITHUB_TOKEN`, if set, is used only to look up the base branch. A PR
+that is already merged shows no changes.
+
 Options:
 
+- `--dry-run`: list what would be reviewed with a rough size estimate, without
+  calling the model.
+- `--max-files N`: refuse changes touching more than N reviewable files
+  (default 100).
 - `--base REV` / `--head REV`: the change to review. `--base` defaults to the
   remote's default branch (`origin/HEAD`), then `main`, `master`, `develop` or
   `trunk`.
