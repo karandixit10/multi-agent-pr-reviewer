@@ -139,3 +139,71 @@ def test_line_numbers_survive_form_feeds_and_unicode_separators(git_repo):
     assert legacy.changed_lines == {28}
     assert (legacy.hunks[0].new_start, legacy.hunks[0].new_count) == (25, 6)
     assert legacy.hunks[0].text.endswith("row 30\x0cx y")
+
+
+def test_detect_base_branch_falls_back_to_master(tmp_path):
+    from pr_reviewer.git_diff import detect_base_branch
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "master")
+    git(repo, "config", "user.email", "t@example.com")
+    git(repo, "config", "user.name", "T")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "x")
+    assert detect_base_branch(repo) == "master"
+
+
+def test_detect_base_branch_prefers_remote_default(git_repo):
+    from pr_reviewer.git_diff import detect_base_branch
+
+    git(git_repo, "branch", "develop", "main")
+    git(git_repo, "update-ref", "refs/remotes/origin/develop", "develop")
+    git(git_repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    assert detect_base_branch(git_repo) == "origin/develop"
+
+
+def test_detect_base_branch_errors_when_nothing_matches(tmp_path):
+    import pytest as _pytest
+
+    from pr_reviewer.git_diff import GitError, detect_base_branch
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "weird")
+    git(repo, "config", "user.email", "t@example.com")
+    git(repo, "config", "user.name", "T")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "x")
+    with _pytest.raises(GitError, match="--base"):
+        detect_base_branch(repo)
+
+
+def test_staged_snapshot_sees_only_the_index(git_repo):
+    (git_repo / "staged.py").write_text("A = 1\n")
+    git(git_repo, "add", "staged.py")
+    (git_repo / "unstaged.py").write_text("B = 2\n")
+    context = load_review_context(git_repo, "main", snapshot="staged")
+    paths = {f.path for f in context.files}
+    assert "staged.py" in paths
+    assert "unstaged.py" not in paths
+    assert context.head_name == "staged changes"
+    assert context.file("staged.py").source == "A = 1\n"
+
+
+def test_worktree_snapshot_includes_unstaged_and_new_files(git_repo):
+    (git_repo / "new.py").write_text("VALUE = 99\n")
+    (git_repo / "fresh.py").write_text("C = 3\n")
+    context = load_review_context(git_repo, "main", snapshot="worktree")
+    assert context.file("fresh.py") is not None
+    assert context.file("new.py").source == "VALUE = 99\n"
+    assert context.head_name == "working tree"
+    # The real index is untouched.
+    assert "fresh.py" not in git(git_repo, "ls-files")
+
+
+def test_snapshot_tools_read_from_the_snapshot_tree(git_repo):
+    from pr_reviewer.tools import RepoTools
+
+    (git_repo / "fresh.py").write_text("C = 3\n")
+    context = load_review_context(git_repo, "main", snapshot="worktree")
+    tools = RepoTools(git_repo, context)
+    assert "C = 3" in tools.try_read_source("fresh.py")

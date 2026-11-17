@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from pydantic import ValidationError
@@ -131,7 +131,7 @@ def render_context(
 ) -> str:
     boundary = boundary or new_boundary()
     sections = [
-        f"Change under review: {context.base}...{context.head}",
+        f"Change under review: {context.base}...{context.head_name}",
         untrusted_notice(boundary),
         "",
     ]
@@ -190,6 +190,7 @@ async def run_reviewers(
     concurrency: int = 3,
     max_steps: int = DEFAULT_MAX_STEPS,
     max_file_chars: int = DEFAULT_MAX_FILE_CHARS,
+    on_done: Callable[[ReviewerName, bool], None] | None = None,
 ) -> ReviewResult:
     names = list(dict.fromkeys(reviewers))
     result = ReviewResult()
@@ -201,15 +202,22 @@ async def run_reviewers(
     semaphore = asyncio.Semaphore(concurrency)
 
     async def review(name: ReviewerName):
-        async with semaphore:
-            return await run_agent(
-                client,
-                system=PROMPTS[name],
-                prompt=prompt,
-                tools=tools,
-                submit_tool=submit_tool,
-                max_steps=max_steps,
-            )
+        ok = False
+        try:
+            async with semaphore:
+                outcome = await run_agent(
+                    client,
+                    system=PROMPTS[name],
+                    prompt=prompt,
+                    tools=tools,
+                    submit_tool=submit_tool,
+                    max_steps=max_steps,
+                )
+            ok = True
+            return outcome
+        finally:
+            if on_done is not None:
+                on_done(name, ok)
 
     outcomes = await asyncio.gather(
         *(review(name) for name in names), return_exceptions=True

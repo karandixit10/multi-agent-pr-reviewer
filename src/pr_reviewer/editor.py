@@ -175,7 +175,7 @@ def _report(
 ) -> Report:
     return Report(
         base=context.base,
-        head=context.head,
+        head=context.head_name,
         files_reviewed=[f.path for f in context.files],
         withheld=list(context.withheld),
         skipped=list(context.skipped),
@@ -295,7 +295,7 @@ def _editor_prompt(candidates: dict[int, Finding], context: ReviewContext) -> st
     boundary = new_boundary()
     files = "\n".join(f"- {json.dumps(f.path)}" for f in context.files)
     return (
-        f"Change under review: {context.base}...{context.head}\n"
+        f"Change under review: {context.base}...{context.head_name}\n"
         f"{untrusted_notice(boundary)}\n"
         f"Changed files:\n{files}\n\n"
         + wrap("candidates", json.dumps(payload, indent=2), boundary)

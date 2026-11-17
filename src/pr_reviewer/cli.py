@@ -9,11 +9,17 @@ from pathlib import Path
 
 from pr_reviewer.agent import DEFAULT_MAX_STEPS
 from pr_reviewer.editor import EDITOR_MAX_STEPS, consolidate, edit_with_agent
-from pr_reviewer.git_diff import GitError, load_review_context, run_git
+from pr_reviewer.git_diff import (
+    GitError,
+    detect_base_branch,
+    load_review_context,
+    run_git,
+)
 from pr_reviewer.llm import MODEL_ENV_VAR, LLMClient
 from pr_reviewer.models import (
     BLOCKING_SEVERITIES,
     REVIEWER_NAMES,
+    SEVERITY_ORDER,
     Report,
     ReviewContext,
 )
@@ -33,8 +39,25 @@ def _parser() -> argparse.ArgumentParser:
         description="Review a local Git diff with specialized AI agents.",
     )
     parser.add_argument("--repo", type=Path, default=Path("."), help="repository path")
-    parser.add_argument("--base", default="main", help="base revision (default: main)")
+    parser.add_argument(
+        "--base",
+        help="base revision (default: the remote's default branch, else main/master)",
+    )
     parser.add_argument("--head", default="HEAD", help="head revision (default: HEAD)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--staged",
+        action="store_true",
+        help="review the staged index instead of a commit",
+    )
+    mode.add_argument(
+        "--uncommitted",
+        action="store_true",
+        help="review the working tree, including unstaged and new files",
+    )
+    parser.add_argument(
+        "--quiet", action="store_true", help="no progress or summary on stderr"
+    )
     parser.add_argument("--output", type=Path, help="write the report to this file")
     parser.add_argument(
         "--reviewer",
@@ -87,20 +110,45 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _say(args: argparse.Namespace, message: str) -> None:
+    if not args.quiet:
+        print(f"pr-review: {message}", file=sys.stderr, flush=True)
+
+
+def summarize(report: Report) -> str:
+    """One line of counts, e.g. ``2 findings (1 high, 1 low)``."""
+    counts = {s: 0 for s in SEVERITY_ORDER}
+    for item in report.findings:
+        counts[item.finding.severity] += 1
+    if not report.findings:
+        return "no findings"
+    parts = ", ".join(f"{n} {s}" for s, n in counts.items() if n)
+    noun = "finding" if len(report.findings) == 1 else "findings"
+    return f"{len(report.findings)} {noun} ({parts})"
+
+
 async def _review(
     args: argparse.Namespace, context: ReviewContext, client: LLMClient
 ) -> Report:
     tools = RepoTools(args.repo, context)
+    names = args.reviewers or REVIEWER_NAMES
+    _say(args, f"running reviewers: {', '.join(names)}")
+
+    def reviewer_done(name: str, ok: bool) -> None:
+        _say(args, f"{name} reviewer {'finished' if ok else 'failed'}")
+
     result = await run_reviewers(
         context,
         client,
         tools,
-        args.reviewers or REVIEWER_NAMES,
+        names,
         max_steps=args.max_steps,
         max_file_chars=args.max_file_chars,
+        on_done=reviewer_done,
     )
     if args.editor == "rules":
         return consolidate(result, context, tools.try_read_source)
+    _say(args, f"editor consolidating {len(result.findings)} candidate finding(s)")
     return await edit_with_agent(
         result, context, client, tools, max_steps=args.editor_max_steps
     )
@@ -178,8 +226,11 @@ def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> 
         print("pr-review: step limits must be at least 1", file=sys.stderr)
         return EXIT_ERROR
 
+    snapshot = "staged" if args.staged else "worktree" if args.uncommitted else None
     try:
-        context = load_review_context(args.repo, args.base, args.head)
+        base = args.base or detect_base_branch(args.repo)
+        _say(args, f"reading diff {base}...{snapshot or args.head}")
+        context = load_review_context(args.repo, base, args.head, snapshot=snapshot)
     except GitError as exc:
         print(f"pr-review: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -187,7 +238,7 @@ def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> 
     if not context.files:
         report = Report(
             base=context.base,
-            head=context.head,
+            head=context.head_name,
             files_reviewed=[],
             withheld=context.withheld,
             skipped=context.skipped,
@@ -204,6 +255,7 @@ def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> 
             from pr_reviewer.llm import AnthropicClient
 
             client = AnthropicClient(model=args.model)
+        _say(args, f"reviewing {len(context.files)} file(s)")
         report = asyncio.run(_review(args, context, client))
 
     markdown = render_markdown(report)
@@ -213,6 +265,9 @@ def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> 
     else:
         sys.stdout.write(markdown)
 
+    _say(args, f"done: {summarize(report)}")
+    for reason in report.incomplete_reasons:
+        _say(args, f"warning: {reason}")
     reviewers = set(args.reviewers or REVIEWER_NAMES)
     failed = {e.agent for e in report.errors}
     if context.files and reviewers <= failed:

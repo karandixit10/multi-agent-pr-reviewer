@@ -82,6 +82,12 @@ class ReviewContext(BaseModel):
     files: list[FileDiff]
     withheld: list[str] = Field(default_factory=list)
     skipped: list[SkippedFile] = Field(default_factory=list)
+    label: str | None = None
+
+    @property
+    def head_name(self) -> str:
+        """How to show ``head`` to people: a snapshot's tree id is not readable."""
+        return self.label or self.head
 
     def file(self, path: str) -> FileDiff | None:
         return next((f for f in self.files if f.path == path), None)

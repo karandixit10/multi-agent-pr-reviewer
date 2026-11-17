@@ -4,10 +4,13 @@ Only Git plumbing is invoked; reviewed code is never imported or executed.
 """
 
 import ast
+import os
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from pr_reviewer.lines import split_lines
 from pr_reviewer.models import FileDiff, Hunk, ReviewContext, SkippedFile
@@ -21,7 +24,11 @@ class GitError(RuntimeError):
 
 
 def run_git(
-    repo: Path, *args: str, ok_codes: tuple[int, ...] = (0,), timeout: float = 60
+    repo: Path,
+    *args: str,
+    ok_codes: tuple[int, ...] = (0,),
+    timeout: float = 60,
+    env: dict[str, str] | None = None,
 ) -> bytes:
     try:
         completed = subprocess.run(
@@ -29,6 +36,7 @@ def run_git(
             capture_output=True,
             check=False,
             timeout=timeout,
+            env={**os.environ, **env} if env else None,
         )
     except FileNotFoundError as exc:
         raise GitError("git executable not found") from exc
@@ -133,8 +141,8 @@ def parse_diff(diff_text: str) -> list[tuple[str, list[Hunk]]]:
     ]
 
 
-def _changed_paths(repo: Path, base: str, head: str) -> list[tuple[str, str]]:
-    """``(status, path)`` for every file in ``base...head``, including renames."""
+def _changed_paths(repo: Path, diff_range: list[str]) -> list[tuple[str, str]]:
+    """``(status, path)`` for every changed file, including renames."""
     raw = run_git(
         repo,
         "diff",
@@ -143,7 +151,7 @@ def _changed_paths(repo: Path, base: str, head: str) -> list[tuple[str, str]]:
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
-        f"{base}...{head}",
+        *diff_range,
         "--",
     )
     tokens = raw.decode("utf-8", "replace").split("\0")
@@ -166,13 +174,81 @@ def _skip_reason(status: str) -> str:
     return "binary file or no line changes"
 
 
+_FALLBACK_BASES = ("main", "master", "develop", "trunk")
+
+
+def _resolves(repo: Path, ref: str) -> bool:
+    try:
+        _verify_commit(repo, ref)
+    except GitError:
+        return False
+    return True
+
+
+def detect_base_branch(repo: Path | str) -> str:
+    """Guess the branch a change should be compared with.
+
+    Prefers a remote's default branch (``origin/HEAD``), then a local ``main``,
+    ``master``, ``develop`` or ``trunk``. Raises ``GitError`` if none exists.
+    """
+    repo = Path(repo)
+    listing = run_git(
+        repo, "for-each-ref", "--format=%(refname)", "refs/remotes/*/HEAD"
+    ).decode()
+    # Try origin first; other remotes are usually forks or mirrors.
+    for ref in sorted(listing.split(), key=lambda r: (r != "refs/remotes/origin/HEAD", r)):
+        try:
+            target = run_git(repo, "symbolic-ref", "--short", ref).decode().strip()
+        except GitError:
+            continue
+        if _resolves(repo, target):
+            return target
+    for name in _FALLBACK_BASES:
+        if _resolves(repo, name):
+            return name
+    raise GitError("could not detect the base branch; pass --base")
+
+
+def snapshot_tree(repo: Path, *, include_unstaged: bool) -> str:
+    """Write the staged index, or the whole working tree, as a Git tree object.
+
+    The working-tree variant builds a throwaway index, so the real index and
+    working files are untouched. It includes new files that are not ignored.
+    The only side effect is unreachable objects in the object database.
+    """
+    if not include_unstaged:
+        return run_git(repo, "write-tree").decode().strip()
+    with tempfile.TemporaryDirectory() as scratch:
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
+        run_git(repo, "read-tree", "HEAD", env=env)
+        run_git(repo, "add", "-A", env=env, timeout=300)
+        return run_git(repo, "write-tree", env=env).decode().strip()
+
+
 def load_review_context(
-    repo: Path | str, base: str = "main", head: str = "HEAD"
+    repo: Path | str,
+    base: str = "main",
+    head: str = "HEAD",
+    *,
+    snapshot: Literal["staged", "worktree"] | None = None,
 ) -> ReviewContext:
-    """Build the reviewer context for ``base...head`` in a local repository."""
+    """Build the reviewer context for ``base...head`` in a local repository.
+
+    With ``snapshot`` the head side is the staged index or the working tree
+    instead of a commit, compared with the merge base of ``base`` and HEAD.
+    """
     repo = Path(repo)
     _verify_commit(repo, base)
-    _verify_commit(repo, head)
+    label = None
+    if snapshot is None:
+        _verify_commit(repo, head)
+        diff_range = [f"{base}...{head}"]
+    else:
+        _verify_commit(repo, "HEAD")
+        merge_base = run_git(repo, "merge-base", base, "HEAD").decode().strip()
+        head = snapshot_tree(repo, include_unstaged=snapshot == "worktree")
+        diff_range = [merge_base, head]
+        label = "working tree" if snapshot == "worktree" else "staged changes"
     raw = run_git(
         repo,
         "diff",
@@ -180,7 +256,7 @@ def load_review_context(
         "--no-ext-diff",
         "--no-textconv",
         "--unified=3",
-        f"{base}...{head}",
+        *diff_range,
         "--",
     )
     files = []
@@ -209,9 +285,14 @@ def load_review_context(
                 else _skip_reason(status)
             ),
         )
-        for status, path in _changed_paths(repo, base, head)
+        for status, path in _changed_paths(repo, diff_range)
         if path not in seen
     ]
     return ReviewContext(
-        base=base, head=head, files=files, withheld=withheld, skipped=skipped
+        base=base,
+        head=head,
+        files=files,
+        withheld=withheld,
+        skipped=skipped,
+        label=label,
     )

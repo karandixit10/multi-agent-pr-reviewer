@@ -86,11 +86,23 @@ it so the SDK does not send a different credential.
 export ANTHROPIC_BASE_URL=https://<your-bifrost-host>/anthropic
 export ANTHROPIC_API_KEY=sk-bf-...
 export PR_REVIEWER_MODEL=<opus model name from Bifrost>
-pr-review --repo . --base main --head HEAD --output report.md
+pr-review --output report.md          # current branch against the default branch
+pr-review --staged                    # what you are about to commit
+pr-review --uncommitted               # working tree, including new files
 ```
+
+Progress and a one-line summary go to stderr while the report goes to stdout or
+`--output`; pass `--quiet` to silence stderr.
 
 Options:
 
+- `--base REV` / `--head REV`: the change to review. `--base` defaults to the
+  remote's default branch (`origin/HEAD`), then `main`, `master`, `develop` or
+  `trunk`.
+- `--staged` / `--uncommitted`: review the index or the working tree instead of
+  `--head`, against the merge base with `--base`. Neither touches your index or
+  files; they only write unreachable Git objects.
+- `--quiet`: no progress or summary on stderr.
 - `--reviewer {security,correctness,tests}`: run only selected reviewers
   (repeatable).
 - `--editor {agent,rules}`: consolidate with the editor agent (default) or

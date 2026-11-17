@@ -288,3 +288,41 @@ def test_cli_with_no_changes_skips_the_model_and_the_api_key(
     args = ["--repo", str(git_repo), "--base", "feature", "--head", "feature"]
     assert main(args) == EXIT_OK
     assert "No reviewable changes were found." in capsys.readouterr().out
+
+
+def test_cli_prints_progress_and_summary_to_stderr(git_repo, capsys):
+    client = FakeLLMClient({"security": [submit_findings(raw_finding())]})
+    main(cli_args(git_repo, "--base", "main", "--editor", "rules"), client=client)
+    err = capsys.readouterr().err
+    assert "reading diff main...feature" in err
+    assert "security reviewer finished" in err
+    assert "done: " in err
+
+
+def test_cli_quiet_suppresses_progress(git_repo, capsys):
+    client = FakeLLMClient({})
+    main(cli_args(git_repo, "--editor", "rules", "--quiet"), client=client)
+    assert "reading diff" not in capsys.readouterr().err
+
+
+def test_cli_detects_base_branch_when_omitted(git_repo, capsys):
+    client = FakeLLMClient({})
+    main(cli_args(git_repo, "--editor", "rules"), client=client)
+    assert "reading diff main...feature" in capsys.readouterr().err
+
+
+def test_cli_staged_reviews_the_index(git_repo, capsys):
+    (git_repo / "wip.py").write_text("X = 1\n")
+    git(git_repo, "add", "wip.py")
+    client = FakeLLMClient({})
+    code = main(
+        ["--repo", str(git_repo), "--staged", "--editor", "rules"], client=client
+    )
+    out = capsys.readouterr()
+    assert code == 0
+    assert "staged changes" in out.out
+
+
+def test_cli_staged_and_uncommitted_conflict(git_repo):
+    with pytest.raises(SystemExit):
+        main(["--repo", str(git_repo), "--staged", "--uncommitted"])
