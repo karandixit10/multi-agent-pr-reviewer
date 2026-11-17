@@ -109,3 +109,15 @@ def test_pure_rename_is_reported_as_skipped(git_repo):
     assert "tests/test_renamed.py" in skipped
     assert "tests/test_app.py" not in skipped
     assert "tests/test_renamed.py" not in {f.path for f in context.files}
+
+
+def test_submodule_change_is_skipped_instead_of_aborting_the_review(git_repo):
+    commit = git(git_repo, "rev-parse", "HEAD").strip()
+    git(git_repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},vendor/lib")
+    git(git_repo, "commit", "-q", "-m", "add submodule")
+
+    context = load_review_context(git_repo, "main", "feature")
+
+    assert [f.path for f in context.files] == ["app.py", "new.py"]
+    skipped = {s.path: s.reason for s in context.skipped}
+    assert skipped["vendor/lib"] == "submodule or unreadable file"

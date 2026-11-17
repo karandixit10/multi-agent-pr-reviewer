@@ -184,17 +184,30 @@ def load_review_context(
     )
     files = []
     withheld = []
+    unreadable: set[str] = set()
     for path, hunks in parse_diff(raw.decode("utf-8", "replace")):
         if is_sensitive_path(path):
             withheld.append(path)
             continue
-        source = run_git(repo, "cat-file", "blob", f"{head}:{path}")
+        try:
+            source = run_git(repo, "cat-file", "blob", f"{head}:{path}")
+        except GitError:
+            # A submodule bump shows up as a text hunk but is not a blob.
+            unreadable.add(path)
+            continue
         files.append(
             FileDiff(path=path, hunks=hunks, source=source.decode("utf-8", "replace"))
         )
     seen = {f.path for f in files} | set(withheld)
     skipped = [
-        SkippedFile(path=path, reason=_skip_reason(status))
+        SkippedFile(
+            path=path,
+            reason=(
+                "submodule or unreadable file"
+                if path in unreadable
+                else _skip_reason(status)
+            ),
+        )
         for status, path in _changed_paths(repo, base, head)
         if path not in seen
     ]

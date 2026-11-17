@@ -1,5 +1,6 @@
 import os
 
+import pytest
 from conftest import (
     FakeLLMClient,
     make_finding,
@@ -197,3 +198,18 @@ def test_cli_findings_win_over_incomplete(git_repo):
     )
     args = cli_args(git_repo, "--editor", "rules")
     assert main(args, client=client) == EXIT_FINDINGS
+
+
+@pytest.mark.parametrize("flag", ["--max-steps", "--editor-max-steps"])
+def test_cli_rejects_step_limits_below_one(git_repo, capsys, flag):
+    assert main(cli_args(git_repo, flag, "0")) == EXIT_ERROR
+    assert "step limits must be at least 1" in capsys.readouterr().err
+
+
+def test_cli_with_no_changes_skips_the_model_and_the_api_key(
+    git_repo, monkeypatch, capsys
+):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    args = ["--repo", str(git_repo), "--base", "feature", "--head", "feature"]
+    assert main(args) == EXIT_OK
+    assert "No reviewable changes were found." in capsys.readouterr().out
