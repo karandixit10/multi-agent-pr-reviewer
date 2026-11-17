@@ -1,0 +1,92 @@
+import pytest
+from conftest import git
+
+from pr_reviewer.git_diff import GitError, load_review_context, parse_diff
+
+SAMPLE_DIFF = """\
+diff --git a/src/calc.py b/src/calc.py
+index 1111111..2222222 100644
+--- a/src/calc.py
++++ b/src/calc.py
+@@ -1,4 +1,5 @@
+ def add(a, b):
+-    return a - b
++    return a + b
++
+ 
+ def sub(a, b):
+@@ -10,2 +11,3 @@ def mul(a, b):
+     return a * b
++++ this added line starts with two plus signs
+ # end
+diff --git a/gone.py b/gone.py
+deleted file mode 100644
+index 3333333..0000000
+--- a/gone.py
++++ /dev/null
+@@ -1 +0,0 @@
+-print("gone")
+diff --git a/image.png b/image.png
+index 4444444..5555555 100644
+Binary files a/image.png and b/image.png differ
+diff --git "a/dir/caf\\303\\251.py" "b/dir/caf\\303\\251.py"
+new file mode 100644
+index 0000000..6666666
+--- /dev/null
++++ "b/dir/caf\\303\\251.py"
+@@ -0,0 +1,2 @@
++x = 1
++y = 2
+\\ No newline at end of file
+"""
+
+
+def test_parse_diff_keeps_only_existing_text_files():
+    parsed = dict(parse_diff(SAMPLE_DIFF))
+    assert list(parsed) == ["src/calc.py", "dir/café.py"]
+
+
+def test_parse_diff_tracks_new_file_line_numbers():
+    hunks = dict(parse_diff(SAMPLE_DIFF))["src/calc.py"]
+    assert [(h.new_start, h.new_count) for h in hunks] == [(1, 5), (11, 3)]
+    assert hunks[0].added_lines == [2, 3]
+    assert hunks[1].added_lines == [12]
+    assert "++ this added line" in hunks[1].text
+
+
+def test_parse_diff_handles_new_file_and_no_newline_marker():
+    hunks = dict(parse_diff(SAMPLE_DIFF))["dir/café.py"]
+    assert hunks[0].added_lines == [1, 2]
+    assert hunks[0].text.endswith("\\ No newline at end of file")
+
+
+def test_load_review_context_from_repo(git_repo):
+    context = load_review_context(git_repo, "main", "feature")
+    assert [f.path for f in context.files] == ["app.py", "new.py"]
+    app = context.file("app.py")
+    assert app.changed_lines == {5}
+    assert app.source.splitlines()[4].strip().startswith('query = f"SELECT')
+    assert context.file("new.py").source == "VALUE = 1\n"
+
+
+def test_load_review_context_with_no_changes(git_repo):
+    assert load_review_context(git_repo, "feature", "feature").files == []
+
+
+@pytest.mark.parametrize("ref", ["does-not-exist", "--output=/tmp/x", ""])
+def test_load_review_context_rejects_bad_refs(git_repo, ref):
+    with pytest.raises(GitError):
+        load_review_context(git_repo, ref, "feature")
+
+
+def test_sensitive_files_are_withheld_from_the_context(git_repo):
+    (git_repo / ".env").write_text("API_KEY=sk-secret-value\n")
+    (git_repo / "server.pem").write_text("secretkey\n")
+    (git_repo / ".env.example").write_text("API_KEY=changeme\n")
+    git(git_repo, "add", "-f", ".")
+    git(git_repo, "commit", "-q", "-m", "secrets")
+
+    context = load_review_context(git_repo, "main", "feature")
+    assert sorted(context.withheld) == [".env", "server.pem"]
+    assert [f.path for f in context.files] == [".env.example", "app.py", "new.py"]
+    assert "sk-secret-value" not in context.model_dump_json()

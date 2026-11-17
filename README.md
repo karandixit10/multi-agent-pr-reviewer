@@ -5,20 +5,47 @@ A Python proof of concept for reviewing pull requests with specialized AI agents
 ## Use case
 
 Reduce manual review effort and identify actionable issues earlier. Security,
-correctness, and test-coverage reviewers independently inspect a Git diff and
-surrounding code. An editor consolidates their findings into a Markdown report.
+correctness, and test-coverage reviewer agents independently investigate a Git
+diff and the surrounding code. An editor agent verifies and consolidates their
+findings into a Markdown report.
 
-## Planned workflow
+## How it works
 
-1. Read a local Git diff and relevant source context.
-2. Run three specialized reviewers concurrently with `asyncio`.
-3. Validate structured findings with Pydantic.
-4. Consolidate duplicate findings and filter unsupported claims.
-5. Produce a report with file, line, severity, evidence, and suggested fix.
+```mermaid
+flowchart LR
+    diff[Git diff and source] --> sec[Security agent]
+    diff --> cor[Correctness agent]
+    diff --> tst[Tests agent]
+    sec --> ground[Grounding check]
+    cor --> ground
+    tst --> ground
+    ground --> editor[Editor agent]
+    editor --> report[Markdown report]
+```
+
+1. Read the local Git diff (`base...head`) and the head-revision source of each
+   changed file.
+2. Run the three reviewer agents concurrently. Each starts from the diff, then
+   uses read-only tools (`read_file`, `search_code`, `list_files`, `get_diff`)
+   to investigate callers, validation, and tests before calling
+   `submit_findings`.
+3. Validate every finding with Pydantic and drop any that are not grounded in
+   the change: unknown file, line far from a changed hunk, or evidence that
+   does not appear in the source.
+4. The editor agent merges duplicates by meaning, verifies doubtful claims with
+   the same tools, rejects weak findings with a reason, and rewrites the rest.
+   If it fails, a deterministic rule-based merge is used instead.
+5. Write a report with file, line, severity, reviewers, evidence, suggested
+   fix, everything that was filtered out, and per-agent token usage.
+
+Agents only see Git objects at the head revision. They cannot write files or
+run reviewed code. Each agent has a step limit, and the last step forces it to
+submit.
 
 ## Stack
 
-Python 3.11+, Pydantic, asyncio, Git, and an LLM API (provider to be selected).
+Python 3.11+, Pydantic, asyncio, Git, and the Anthropic Messages API, called
+directly or through an Anthropic-compatible gateway such as Bifrost.
 
 ## Development
 
@@ -26,28 +53,82 @@ Python 3.11+, Pydantic, asyncio, Git, and an LLM API (provider to be selected).
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
+pytest
+ruff check src tests
 ```
+
+Tests use a scripted fake model client and temporary Git repositories; they
+never call a real API.
+
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `ANTHROPIC_BASE_URL` | Gateway endpoint, for Bifrost `https://<your-bifrost-host>/anthropic` |
+| `ANTHROPIC_API_KEY` | Your Bifrost virtual key (`sk-bf-...`) or Anthropic key |
+| `PR_REVIEWER_MODEL` | Model name allowed by your key (default `claude-opus-4-5`) |
+
+`pr-review` loads `KEY=value` lines from `.env` in the current directory (or
+`--env-file PATH`); variables already set in your shell take precedence. `.env`
+files are git-ignored; never commit credentials. If
+`ANTHROPIC_AUTH_TOKEN` is also set in your shell, unset it so the SDK does not
+send a different credential.
+
+## Usage
+
+```sh
+export ANTHROPIC_BASE_URL=https://<your-bifrost-host>/anthropic
+export ANTHROPIC_API_KEY=sk-bf-...
+export PR_REVIEWER_MODEL=<opus model name from Bifrost>
+pr-review --repo . --base main --head HEAD --output report.md
+```
+
+Options:
+
+- `--reviewer {security,correctness,tests}`: run only selected reviewers
+  (repeatable).
+- `--editor {agent,rules}`: consolidate with the editor agent (default) or
+  deterministic rules only.
+- `--max-steps N` / `--editor-max-steps N`: tool-use steps per reviewer agent
+  (default 12) and for the editor agent (default 10).
+- `--model NAME`: overrides `PR_REVIEWER_MODEL`.
+- `--max-file-chars N`: per-file budget for the initial prompt. Agents can read
+  more with their tools.
+- `--no-fail`: always exit 0 after writing the report.
+
+Exit codes: `0` no critical or high findings, `1` critical or high findings
+present, `2` Git error, missing API key, or every reviewer failed.
+
+Cost scales with steps: a full run is four agents with up to 12, 12, 12, and 10
+model calls, and each call resends the conversation so far.
 
 ## Project structure
 
 ```text
 src/pr_reviewer/
-  __init__.py
-  models.py          # Shared review finding schema
+  models.py          # Finding schema and shared review data
+  git_diff.py        # Safe git invocation and unified-diff parsing
+  llm.py             # Model client (Anthropic SDK, gateway-compatible)
+  tools.py           # Read-only repository tools for agents
+  agent.py           # Tool-use loop with step and context budgets
+  reviewers.py       # Reviewer agent prompts and concurrent runs
+  editor.py          # Grounding check, editor agent, rule-based fallback
+  report.py          # Markdown rendering
+  cli.py             # pr-review command
+tests/               # pytest suite with scripted fake model client
 ```
 
 ## Status
 
-In progress. This repository contains the initial project scaffold and finding
-schema. Agent execution, diff ingestion, and report generation are not implemented.
+MVP. The local agentic workflow is implemented; evaluation and GitHub
+integration are not.
 
-## Initial milestones
+## Milestones
 
-- [ ] Read local diffs and surrounding source without executing reviewed code.
-- [ ] Add a configurable LLM provider and specialized reviewer prompts.
-- [ ] Execute reviewers concurrently and consolidate their findings.
-- [ ] Generate Markdown reports with source references.
+- [x] Read local diffs and surrounding source without executing reviewed code.
+- [x] Add a configurable LLM provider and specialized reviewer prompts.
+- [x] Execute reviewers concurrently and consolidate their findings.
+- [x] Generate Markdown reports with source references.
+- [x] Turn reviewers and the editor into tool-using agents.
 - [ ] Evaluate valid findings and known-bug detection on labeled sample diffs.
 - [ ] Add optional GitHub pull request integration.
-
-Store API keys in environment variables; local `.env` files are ignored.

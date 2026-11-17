@@ -8,13 +8,21 @@ version = "0.1.0"
 description = "A multi-agent pull request reviewer proof of concept"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["pydantic>=2,<3"]
+dependencies = ["pydantic>=2,<3", "anthropic>=0.40"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.8"]
+
+[project.scripts]
+pr-review = "pr_reviewer.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
 
 [tool.ruff]
 target-version = "py311"
