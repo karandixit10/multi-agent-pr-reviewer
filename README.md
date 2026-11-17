@@ -95,7 +95,8 @@ pr-review --uncommitted               # working tree, including new files
 
 Progress and a colored summary (verdict, severity counts, one line per finding) go
 to stderr while the full report goes to stdout or `--output`. Color is used only
-on a terminal and honours `NO_COLOR`; `--quiet` silences stderr.
+on a terminal and honours `NO_COLOR`; `--quiet` silences stderr. Add `-v` to watch each agent's steps and tool calls
+live.
 
 A PR argument makes a temporary blobless clone, fetches `refs/pull/<n>/head`
 (fork PRs included) and the PR's base branch, reviews it, and deletes the clone.

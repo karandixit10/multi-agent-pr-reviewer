@@ -191,6 +191,7 @@ async def run_reviewers(
     max_steps: int = DEFAULT_MAX_STEPS,
     max_file_chars: int = DEFAULT_MAX_FILE_CHARS,
     on_done: Callable[[ReviewerName, bool], None] | None = None,
+    on_event: Callable[[str, str, str], None] | None = None,
 ) -> ReviewResult:
     names = list(dict.fromkeys(reviewers))
     result = ReviewResult()
@@ -212,6 +213,11 @@ async def run_reviewers(
                     tools=tools,
                     submit_tool=submit_tool,
                     max_steps=max_steps,
+                    on_event=(
+                        (lambda kind, detail: on_event(name, kind, detail))
+                        if on_event
+                        else None
+                    ),
                 )
             ok = True
             return outcome

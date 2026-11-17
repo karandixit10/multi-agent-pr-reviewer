@@ -399,6 +399,7 @@ async def edit_with_agent(
     tools: RepoTools,
     *,
     max_steps: int = EDITOR_MAX_STEPS,
+    on_event: Callable[[str, str], None] | None = None,
 ) -> Report:
     """Agent editor; falls back to ``consolidate`` rules if the agent fails."""
     supported, filtered = ground(result, context, read_source=tools.try_read_source)
@@ -414,6 +415,7 @@ async def edit_with_agent(
             tools=tools,
             submit_tool=submit_report_tool(),
             max_steps=max_steps,
+            on_event=on_event,
         )
         submission = EditorSubmission.model_validate(
             outcome.submission, context={"candidate_ids": set(candidates)}

@@ -431,3 +431,27 @@ def test_use_color_respects_no_color_and_tty(monkeypatch):
     assert use_color(Tty()) and not use_color(io.StringIO())
     monkeypatch.setenv("NO_COLOR", "1")
     assert not use_color(Tty())
+
+
+def test_cli_verbose_shows_each_agent_step(git_repo, capsys):
+    client = FakeLLMClient({"security": [submit_findings(raw_finding())]})
+    main(cli_args(git_repo, "--editor", "rules", "-v"), client=client)
+    err = capsys.readouterr().err
+    assert "security" in err and "step 1/" in err and "after 1 step(s)" in err
+
+
+def test_cli_without_verbose_hides_agent_steps(git_repo, capsys):
+    client = FakeLLMClient({})
+    main(cli_args(git_repo, "--editor", "rules"), client=client)
+    assert "step 1/" not in capsys.readouterr().err
+
+
+def test_describe_call_is_readable():
+    from pr_reviewer.agent import describe_call
+
+    assert (
+        describe_call("read_file", {"path": "a.py", "start_line": 1, "end_line": 40})
+        == "read_file a.py:1-40"
+    )
+    assert describe_call("search_code", {"pattern": "eval"}) == "search_code 'eval'"
+    assert describe_call("list_files", {"path": "src"}) == "list_files src"

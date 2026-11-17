@@ -77,6 +77,12 @@ def _parser() -> argparse.ArgumentParser:
         help="show what would be reviewed and a rough size estimate, without calling the model",
     )
     parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="show each agent's steps and tool calls as they happen",
+    )
+    parser.add_argument(
         "--quiet", action="store_true", help="no progress or summary on stderr"
     )
     parser.add_argument("--output", type=Path, help="write the report to this file")
@@ -131,6 +137,9 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+_EVENT_ICONS = {"thinking": "…", "tool": "→", "submit": "✓"}
+
+
 def _say(args: argparse.Namespace, message: str) -> None:
     if not args.quiet:
         print(f"pr-review: {message}", file=sys.stderr, flush=True)
@@ -143,6 +152,9 @@ async def _review(
     names = args.reviewers or REVIEWER_NAMES
     _say(args, f"running reviewers: {', '.join(names)}")
 
+    def agent_event(agent: str, kind: str, detail: str) -> None:
+        _say(args, f"  {agent:<11} {_EVENT_ICONS.get(kind, '·')} {detail}")
+
     def reviewer_done(name: str, ok: bool) -> None:
         _say(args, f"{name} reviewer {'finished' if ok else 'failed'}")
 
@@ -154,12 +166,20 @@ async def _review(
         max_steps=args.max_steps,
         max_file_chars=args.max_file_chars,
         on_done=reviewer_done,
+        on_event=agent_event if args.verbose else None,
     )
     if args.editor == "rules":
         return consolidate(result, context, tools.try_read_source)
     _say(args, f"editor consolidating {len(result.findings)} candidate finding(s)")
     return await edit_with_agent(
-        result, context, client, tools, max_steps=args.editor_max_steps
+        result,
+        context,
+        client,
+        tools,
+        max_steps=args.editor_max_steps,
+        on_event=(lambda kind, detail: agent_event("editor", kind, detail))
+        if args.verbose
+        else None,
     )
 
 
