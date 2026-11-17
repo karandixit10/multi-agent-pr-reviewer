@@ -198,6 +198,12 @@ def test_cli_fails_when_every_reviewer_fails(git_repo, capsys):
     assert "Agent failed (security): down" in capsys.readouterr().out
 
 
+def test_no_fail_does_not_hide_a_total_reviewer_failure(git_repo):
+    client = FakeLLMClient({"security": [RuntimeError("down")]})
+    args = cli_args(git_repo, "--reviewer", "security", "--no-fail")
+    assert main(args, client=client) == EXIT_ERROR
+
+
 def test_incomplete_review_shows_a_banner_and_not_a_clean_bill():
     report = Report(
         base="a",

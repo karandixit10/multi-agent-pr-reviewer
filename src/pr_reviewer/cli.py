@@ -79,7 +79,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-fail",
         action="store_true",
-        help="exit 0 even with critical or high findings or an incomplete review",
+        help=(
+            "exit 0 even with critical or high findings or an incomplete review; "
+            "errors such as every reviewer failing still exit 2"
+        ),
     )
     return parser
 

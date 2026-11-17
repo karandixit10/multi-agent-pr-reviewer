@@ -2,7 +2,14 @@ import json
 import re
 
 import pytest
-from conftest import FakeLLMClient, make_finding, raw_finding, submit_report, tool_call
+from conftest import (
+    FakeLLMClient,
+    git,
+    make_finding,
+    raw_finding,
+    submit_report,
+    tool_call,
+)
 
 from pr_reviewer.editor import (
     consolidate,
@@ -10,7 +17,9 @@ from pr_reviewer.editor import (
     submit_report_tool,
     unsupported_reason,
 )
+from pr_reviewer.git_diff import load_review_context
 from pr_reviewer.models import ReviewResult
+from pr_reviewer.tools import RepoTools
 
 
 def test_supported_finding_passes(context):
@@ -329,7 +338,6 @@ def test_unchanged_file_grounding_needs_a_reader(repo_tools):
     [
         ({"file": "tests/missing.py"}, "file is not part of the diff"),
         ({"file": "old.py"}, "file is not part of the diff"),
-        ({"file": ".env"}, "file is not part of the diff"),
         ({"file": "../outside.py"}, "file is not part of the diff"),
         ({"line": 99}, "line 99 is past the end of tests/test_app.py"),
         ({"evidence": "made up code"}, "evidence does not appear in the source"),
@@ -341,6 +349,23 @@ def test_unchanged_file_grounding_rejects_bad_citations(
     finding = coverage_finding(**overrides)
     reader = repo_tools.try_read_source
     assert unsupported_reason(finding, repo_tools.context, read_source=reader) == reason
+
+
+@pytest.mark.parametrize("secret", [".env", "config/server.pem"])
+def test_unchanged_file_grounding_refuses_a_committed_secret(git_repo, secret):
+    path = git_repo / secret
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("API_KEY=sk-secret-value\n")
+    git(git_repo, "add", "-f", secret)
+    git(git_repo, "commit", "-q", "-m", "commit a secret")
+    tools = RepoTools(git_repo, load_review_context(git_repo, "main", "feature"))
+    assert tools.try_read_source(secret) is None
+
+    finding = coverage_finding(file=secret, line=1, evidence="API_KEY=sk-secret-value")
+    reason = unsupported_reason(
+        finding, tools.context, read_source=tools.try_read_source
+    )
+    assert reason == "file is not part of the diff"
 
 
 def test_rules_editor_keeps_unchanged_test_finding(repo_tools):

@@ -100,7 +100,9 @@ Options:
 - `--model NAME`: overrides `PR_REVIEWER_MODEL`.
 - `--max-file-chars N`: per-file budget for the initial prompt. Agents can read
   more with their tools.
-- `--no-fail`: always exit 0 after writing the report.
+- `--no-fail`: exit 0 despite critical or high findings or an incomplete review.
+  It does not hide exit code 2, so a CI job still fails when the tool did no
+  review at all.
 
 Exit codes: `0` complete review with no critical or high findings, `1` critical
 or high findings present, `2` Git error, missing API key, or every reviewer
