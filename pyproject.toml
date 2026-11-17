@@ -15,6 +15,7 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.8"]
 
 [project.scripts]
 pr-review = "pr_reviewer.cli:main"
+pr-review-eval = "pr_reviewer.evals.harness:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

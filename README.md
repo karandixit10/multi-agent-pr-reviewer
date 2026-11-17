@@ -164,6 +164,26 @@ tests/               # pytest suite with scripted fake model client
 MVP. The local agentic workflow is implemented; evaluation and GitHub
 integration are not.
 
+## Evaluation
+
+`pr-review-eval` runs the full pipeline (real model, so it costs tokens) on nine
+small labeled changes: seven with one seeded bug each (SQL injection, command
+injection, hard-coded secret, off-by-one, wrong sign, removed None guard,
+untested branch) and two clean controls. A bug counts as found when a finding is
+in the same file within 3 lines of the labeled line. Any finding on a clean case
+is listed as a false positive; extra findings on buggy cases are listed for
+manual review.
+
+```sh
+pr-review-eval --list            # no model calls
+pr-review-eval                   # all cases, about 150k tokens
+pr-review-eval --case off-by-one --repeat 3
+```
+
+The cases are deliberately simple and single-file, and output varies between
+runs, so a perfect score shows the pipeline works on textbook bugs, not that it
+catches subtle ones. Add harder cases to `src/pr_reviewer/evals/cases.py`.
+
 ## Milestones
 
 - [x] Read local diffs and surrounding source without executing reviewed code.
@@ -171,5 +191,6 @@ integration are not.
 - [x] Execute reviewers concurrently and consolidate their findings.
 - [x] Generate Markdown reports with source references.
 - [x] Turn reviewers and the editor into tool-using agents.
-- [ ] Evaluate valid findings and known-bug detection on labeled sample diffs.
+- [x] Evaluate valid findings and known-bug detection on labeled sample diffs
+      (nine simple cases; harder and multi-file cases still to add).
 - [ ] Add optional GitHub pull request integration.
