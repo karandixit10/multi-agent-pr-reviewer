@@ -47,8 +47,8 @@ def test_report_renders_findings_footer_and_usage():
     markdown = render_markdown(report)
 
     assert markdown.startswith("# PR review: `main...HEAD`\n")
-    assert "| high | 1 |" in markdown and "| critical | 0 |" in markdown
-    assert "## 1. SQL injection in find_user" in markdown
+    assert "| 🟠 high | 1 |" in markdown and "| 🔴 critical | 0 |" in markdown
+    assert "## 1. 🟠 SQL injection in find_user" in markdown
     assert "- **Location:** `app.py:5`" in markdown
     assert "- **Reviewers:** security, tests" in markdown
     assert "````\nx = ```nested```\n````" in markdown
@@ -58,7 +58,8 @@ def test_report_renders_findings_footer_and_usage():
     )
     assert "- Invalid output (tests): line: too small" in markdown
     assert "- Agent failed (correctness): timeout" in markdown
-    assert "| security | 3 | 1200 | 80 |" in markdown
+    assert "| security | 3 | 1,200 | 80 |" in markdown
+    assert "| **total** | | **1,200** | **80** |" in markdown
 
 
 def test_report_without_changes():
@@ -366,3 +367,34 @@ def test_cli_reviews_a_fetched_pull_request(git_repo, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "origin/main...pr-7" in out and "app.py" in out
+
+
+def test_report_has_verdict_overview_and_file_table():
+    report = Report(
+        base="main",
+        head="HEAD",
+        files_reviewed=["app.py", "other.py"],
+        findings=[ConsolidatedFinding(finding=make_finding(), reviewers=["security"])],
+    )
+    markdown = render_markdown(report)
+    assert "❌ **Changes requested**" in markdown
+    assert "## Findings at a glance" in markdown
+    assert "[SQL injection in find_user](#finding-1)" in markdown
+    assert '<a id="finding-1"></a>' in markdown
+    assert "| `app.py` | 1 |" in markdown and "| `other.py` | – |" in markdown
+
+
+def test_verdict_for_clean_and_low_severity_reports():
+    clean = Report(base="a", head="b", files_reviewed=["x.py"])
+    assert "✅" in render_markdown(clean)
+    low = Report(
+        base="a",
+        head="b",
+        files_reviewed=["x.py"],
+        findings=[
+            ConsolidatedFinding(
+                finding=make_finding(severity="low"), reviewers=["tests"]
+            )
+        ],
+    )
+    assert "Review suggested" in render_markdown(low)

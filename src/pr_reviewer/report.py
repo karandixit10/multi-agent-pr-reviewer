@@ -2,7 +2,7 @@
 
 import re
 
-from pr_reviewer.models import SEVERITY_ORDER, Report
+from pr_reviewer.models import BLOCKING_SEVERITIES, SEVERITY_ORDER, Report
 
 _BACKTICK_RUN = re.compile(r"`+")
 
@@ -28,6 +28,54 @@ def _not_reviewed(report: Report) -> list[str]:
     return lines
 
 
+BADGES = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "🔵"}
+
+
+def verdict(report: Report) -> str:
+    """One-line judgement shown at the top of the report."""
+    blocking = sum(
+        1 for f in report.findings if f.finding.severity in BLOCKING_SEVERITIES
+    )
+    if blocking:
+        return f"❌ **Changes requested**: {blocking} critical/high finding(s)"
+    if report.incomplete_reasons:
+        return "⚠️ **Incomplete review**: some reviewers failed, so findings may be missing"
+    if report.findings:
+        return f"⚠️ **Review suggested**: {len(report.findings)} lower-severity finding(s)"
+    return "✅ **No issues found**"
+
+
+def _overview(report: Report) -> list[str]:
+    if not report.findings:
+        return []
+    out = [
+        "## Findings at a glance",
+        "",
+        "| # | Severity | Location | Issue | Found by |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for number, item in enumerate(report.findings, start=1):
+        f = item.finding
+        title = _one_line(f.title).replace("|", "\\|")
+        out.append(
+            f"| {number} | {BADGES[f.severity]} {f.severity} "
+            f"| `{f.file}:{f.line}` | [{title}](#finding-{number}) "
+            f"| {', '.join(item.reviewers)} |"
+        )
+    return [*out, ""]
+
+
+def _files_table(report: Report) -> list[str]:
+    counts: dict[str, int] = {}
+    for item in report.findings:
+        counts[item.finding.file] = counts.get(item.finding.file, 0) + 1
+    paths = list(report.files_reviewed)
+    paths += [p for p in counts if p not in report.files_reviewed]
+    out = ["## Files", "", "| File | Findings |", "| --- | --- |"]
+    out += [f"| `{p}` | {counts.get(p) or '–'} |" for p in paths]
+    return [*out, ""]
+
+
 def _incomplete_banner(report: Report) -> list[str]:
     reasons = report.incomplete_reasons
     if not reasons:
@@ -47,14 +95,17 @@ def render_markdown(report: Report) -> str:
         out += _not_reviewed(report)
         return "\n".join(out)
 
+    out += [verdict(report), ""]
     out += _incomplete_banner(report)
     out += [f"Files reviewed: {len(report.files_reviewed)}", ""]
     out += _not_reviewed(report)
     out += ["| Severity | Findings |", "| --- | --- |"]
     for severity in SEVERITY_ORDER:
         count = sum(1 for f in report.findings if f.finding.severity == severity)
-        out.append(f"| {severity} | {count} |")
+        out.append(f"| {BADGES[severity]} {severity} | {count} |")
     out.append("")
+    out += _overview(report)
+    out += _files_table(report)
 
     if not report.findings:
         out += ["No supported findings.", ""]
@@ -64,7 +115,9 @@ def render_markdown(report: Report) -> str:
     for number, item in enumerate(report.findings, start=1):
         finding = item.finding
         out += [
-            f"## {number}. {_one_line(finding.title)}",
+            f'<a id="finding-{number}"></a>',
+            "",
+            f"## {number}. {BADGES[finding.severity]} {_one_line(finding.title)}",
             "",
             f"- **Location:** `{finding.file}:{finding.line}`",
             f"- **Severity:** {finding.severity}",
@@ -106,9 +159,12 @@ def render_markdown(report: Report) -> str:
         ]
         for agent, usage in report.usage.items():
             out.append(
-                f"| {agent} | {usage.steps} | {usage.input_tokens} "
-                f"| {usage.output_tokens} |"
+                f"| {agent} | {usage.steps} | {usage.input_tokens:,} "
+                f"| {usage.output_tokens:,} |"
             )
+        total_in = sum(u.input_tokens for u in report.usage.values())
+        total_out = sum(u.output_tokens for u in report.usage.values())
+        out.append(f"| **total** | | **{total_in:,}** | **{total_out:,}** |")
         out.append("")
 
     return "\n".join(out)
