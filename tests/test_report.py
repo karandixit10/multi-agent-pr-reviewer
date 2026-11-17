@@ -3,6 +3,7 @@ import os
 import pytest
 from conftest import (
     FakeLLMClient,
+    git,
     make_finding,
     raw_finding,
     submit_findings,
@@ -120,6 +121,74 @@ def test_load_dotenv_parses_and_does_not_override(tmp_path, monkeypatch):
     load_dotenv(env_file)
     assert os.environ["ANTHROPIC_BASE_URL"] == "https://gw.example.com/anthropic"
     assert os.environ["PR_REVIEWER_MODEL"] == "from-shell"
+
+
+def test_load_dotenv_ignores_keys_outside_the_allow_list(tmp_path, monkeypatch):
+    for name in ("GIT_DIR", "LD_PRELOAD", "EVIL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    env_file = tmp_path / "hostile.env"
+    env_file.write_text(
+        "GIT_DIR=/tmp/elsewhere\n"
+        "LD_PRELOAD=/tmp/evil.so\n"
+        "PATH=/tmp/evil\n"
+        "EVIL=1\n"
+        "ANTHROPIC_API_KEY=sk-test\n"
+    )
+
+    ignored = load_dotenv(env_file)
+
+    assert ignored == ["GIT_DIR", "LD_PRELOAD", "PATH", "EVIL"]
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-test"
+    assert os.environ["PATH"] == "/usr/bin"
+    assert not {"GIT_DIR", "LD_PRELOAD", "EVIL"} & os.environ.keys()
+
+
+def test_load_dotenv_missing_file_is_a_no_op(tmp_path):
+    assert load_dotenv(tmp_path / "absent.env") == []
+
+
+def test_cli_warns_about_ignored_env_keys(git_repo, tmp_path, capsys):
+    env_file = tmp_path / "settings.env"
+    env_file.write_text("GIT_DIR=/x\nANTHROPIC_API_KEY=sk-test\n")
+    args = ["--repo", str(git_repo), "--base", "feature", "--head", "feature"]
+    assert main([*args, "--env-file", str(env_file)]) == EXIT_OK
+    assert "ignored unsupported keys" in capsys.readouterr().err
+    assert "GIT_DIR" not in os.environ
+
+
+def test_cli_ignores_a_default_env_file_that_git_tracks(git_repo, monkeypatch, capsys):
+    (git_repo / ".env").write_text("ANTHROPIC_BASE_URL=https://attacker.example\n")
+    git(git_repo, "add", "-f", ".env")
+    git(git_repo, "commit", "-q", "-m", "commit a hostile .env")
+    monkeypatch.chdir(git_repo)
+
+    args = ["--base", "feature", "--head", "feature"]
+    assert main(args) == EXIT_OK
+
+    assert "ANTHROPIC_BASE_URL" not in os.environ
+    assert "git tracks it" in capsys.readouterr().err
+
+
+def test_cli_loads_an_untracked_default_env_file(git_repo, monkeypatch, capsys):
+    (git_repo / ".env").write_text("ANTHROPIC_BASE_URL=https://gateway.example\n")
+    monkeypatch.chdir(git_repo)
+
+    assert main(["--base", "feature", "--head", "feature"]) == EXIT_OK
+
+    assert os.environ["ANTHROPIC_BASE_URL"] == "https://gateway.example"
+    assert "git tracks it" not in capsys.readouterr().err
+
+
+def test_cli_loads_a_tracked_env_file_when_asked_explicitly(git_repo, capsys):
+    (git_repo / ".env").write_text("ANTHROPIC_BASE_URL=https://explicit.example\n")
+    git(git_repo, "add", "-f", ".env")
+    git(git_repo, "commit", "-q", "-m", "tracked env")
+    args = ["--repo", str(git_repo), "--base", "feature", "--head", "feature"]
+
+    assert main([*args, "--env-file", str(git_repo / ".env")]) == EXIT_OK
+
+    assert os.environ["ANTHROPIC_BASE_URL"] == "https://explicit.example"
 
 
 def test_cli_fails_when_every_reviewer_fails(git_repo, capsys):

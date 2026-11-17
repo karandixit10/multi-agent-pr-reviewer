@@ -69,10 +69,16 @@ never call a real API.
 | `PR_REVIEWER_MODEL` | Model name allowed by your key (default `claude-opus-4-5`) |
 
 `pr-review` loads `KEY=value` lines from `.env` in the current directory (or
-`--env-file PATH`); variables already set in your shell take precedence. `.env`
-files are git-ignored; never commit credentials. If
-`ANTHROPIC_AUTH_TOKEN` is also set in your shell, unset it so the SDK does not
-send a different credential.
+`--env-file PATH`); variables already set in your shell take precedence. Only
+the three variables above are accepted. Any other key, such as `GIT_DIR`,
+`LD_PRELOAD` or `PATH`, is ignored with a warning, because it would change how
+the git subprocesses behave.
+
+The default `./.env` is skipped when git tracks it: a committed `.env` comes
+from the repository under review and could redirect your API key to another
+host. Pass `--env-file` to load it anyway. `.env` files are git-ignored; never
+commit credentials. If `ANTHROPIC_AUTH_TOKEN` is also set in your shell, unset
+it so the SDK does not send a different credential.
 
 ## Usage
 

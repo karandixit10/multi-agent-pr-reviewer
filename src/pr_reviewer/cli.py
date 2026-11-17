@@ -9,8 +9,8 @@ from pathlib import Path
 
 from pr_reviewer.agent import DEFAULT_MAX_STEPS
 from pr_reviewer.editor import EDITOR_MAX_STEPS, consolidate, edit_with_agent
-from pr_reviewer.git_diff import GitError, load_review_context
-from pr_reviewer.llm import LLMClient
+from pr_reviewer.git_diff import GitError, load_review_context, run_git
+from pr_reviewer.llm import MODEL_ENV_VAR, LLMClient
 from pr_reviewer.models import (
     BLOCKING_SEVERITIES,
     REVIEWER_NAMES,
@@ -53,8 +53,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--env-file",
         type=Path,
-        default=Path(".env"),
-        help="file of KEY=value settings to load (default: .env)",
+        help=(
+            "file of KEY=value settings to load (default: ./.env, unless git "
+            "tracks it); only the variables listed in the README are accepted"
+        ),
     )
     parser.add_argument(
         "--max-steps",
@@ -101,24 +103,74 @@ async def _review(
     )
 
 
-def load_dotenv(path: Path) -> None:
-    """Set ``KEY=value`` lines from ``path`` without overriding the environment."""
+ALLOWED_ENV_KEYS = frozenset(
+    {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", MODEL_ENV_VAR}
+)
+
+
+def load_dotenv(path: Path) -> list[str]:
+    """Set allowed ``KEY=value`` lines without overriding the environment.
+
+    Keys outside ``ALLOWED_ENV_KEYS`` are never exported, because variables
+    such as ``GIT_*``, ``LD_*`` or ``PATH`` would change how git subprocesses
+    behave. Returns the names of the keys that were ignored.
+    """
+    ignored: list[str] = []
     if not path.is_file():
-        return
+        return ignored
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip().removeprefix("export ").strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = (part.strip() for part in line.split("=", 1))
+        if not key:
+            continue
+        if key not in ALLOWED_ENV_KEYS:
+            ignored.append(key)
+            continue
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
-        if key:
-            os.environ.setdefault(key, value)
+        os.environ.setdefault(key, value)
+    return ignored
+
+
+def _is_tracked_by_git(path: Path) -> bool:
+    """True when ``path`` is committed to the git work tree that contains it.
+
+    A tracked ``.env`` came from the repository, so it is as untrusted as the
+    code under review. Outside a work tree nothing is tracked.
+    """
+    try:
+        out = run_git(path.resolve().parent, "ls-files", "--", path.name)
+    except GitError:
+        return False
+    return bool(out.strip())
+
+
+def _apply_env_file(args: argparse.Namespace) -> None:
+    """Load the settings file, refusing a default ``.env`` that git tracks."""
+    path = args.env_file
+    if path is None:
+        path = Path(".env")
+        if path.is_file() and _is_tracked_by_git(path):
+            print(
+                "pr-review: ignoring ./.env because git tracks it; pass "
+                "--env-file to load it anyway",
+                file=sys.stderr,
+            )
+            return
+    ignored = load_dotenv(path)
+    if ignored:
+        print(
+            f"pr-review: ignored unsupported keys in {path}: "
+            + ", ".join(sorted(set(ignored))),
+            file=sys.stderr,
+        )
 
 
 def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> int:
     args = _parser().parse_args(argv)
-    load_dotenv(args.env_file)
+    _apply_env_file(args)
     if args.max_steps < 1 or args.editor_max_steps < 1:
         print("pr-review: step limits must be at least 1", file=sys.stderr)
         return EXIT_ERROR
