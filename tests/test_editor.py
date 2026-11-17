@@ -171,3 +171,53 @@ def test_submit_report_schema_is_inline():
     item = schema["properties"]["findings"]["items"]
     assert item["properties"]["source_ids"]["minItems"] == 1
     assert item["additionalProperties"] is False
+
+
+async def test_editor_cannot_downgrade_a_merged_finding(context, tools):
+    downgraded = {
+        **raw_finding(severity="low", title="SQL injection via name"),
+        "source_ids": [1, 2],
+    }
+    client = FakeLLMClient(
+        {"editor": [submit_report([downgraded], [{"id": 3, "reason": "unrelated"}])]}
+    )
+    report = await edit_with_agent(candidates_result(), context, client, tools)
+
+    assert report.findings[0].finding.severity == "high"
+    assert report.findings[0].finding.title == "SQL injection via name"
+
+
+async def test_editor_may_raise_severity(context, tools):
+    raised = {**raw_finding(severity="critical"), "source_ids": [1, 2]}
+    client = FakeLLMClient(
+        {"editor": [submit_report([raised], [{"id": 3, "reason": "unrelated"}])]}
+    )
+    report = await edit_with_agent(candidates_result(), context, client, tools)
+    assert report.findings[0].finding.severity == "critical"
+
+
+async def test_rejected_blocking_finding_stays_in_the_report(context, tools):
+    client = FakeLLMClient(
+        {
+            "editor": [
+                submit_report(
+                    [],
+                    [
+                        {"id": 1, "reason": "looks fine to me"},
+                        {"id": 2, "reason": "duplicate"},
+                        {"id": 3, "reason": "unrelated"},
+                    ],
+                )
+            ]
+        }
+    )
+    report = await edit_with_agent(candidates_result(), context, client, tools)
+
+    kept = [f for f in report.findings if f.note]
+    assert [f.finding.severity for f in kept] == ["high"]
+    assert kept[0].note == "Disputed by the editor: looks fine to me"
+    assert [f.reason for f in report.filtered] == [
+        "file is not part of the diff",
+        "rejected by editor: duplicate",
+        "rejected by editor: unrelated",
+    ]

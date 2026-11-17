@@ -90,3 +90,22 @@ def test_sensitive_files_are_withheld_from_the_context(git_repo):
     assert sorted(context.withheld) == [".env", "server.pem"]
     assert [f.path for f in context.files] == [".env.example", "app.py", "new.py"]
     assert "sk-secret-value" not in context.model_dump_json()
+
+
+def test_skipped_files_are_recorded_with_reasons(git_repo):
+    context = load_review_context(git_repo, "main", "feature")
+    skipped = {s.path: s.reason for s in context.skipped}
+    assert skipped == {
+        "old.py": "deleted",
+        "logo.bin": "binary file or no line changes",
+    }
+
+
+def test_pure_rename_is_reported_as_skipped(git_repo):
+    git(git_repo, "mv", "tests/test_app.py", "tests/test_renamed.py")
+    git(git_repo, "commit", "-q", "-m", "rename")
+    context = load_review_context(git_repo, "main", "feature")
+    skipped = {s.path for s in context.skipped}
+    assert "tests/test_renamed.py" in skipped
+    assert "tests/test_app.py" not in skipped
+    assert "tests/test_renamed.py" not in {f.path for f in context.files}

@@ -17,26 +17,39 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def _not_reviewed(report: Report) -> list[str]:
+    lines: list[str] = []
+    if report.withheld:
+        paths = ", ".join(f"`{path}`" for path in report.withheld)
+        lines += [f"Withheld from review (may contain secrets): {paths}", ""]
+    if report.skipped:
+        paths = ", ".join(f"`{s.path}` ({s.reason})" for s in report.skipped)
+        lines += [f"Changed but not reviewed: {paths}", ""]
+    return lines
+
+
+def _incomplete_banner(report: Report) -> list[str]:
+    reasons = report.incomplete_reasons
+    if not reasons:
+        return []
+    return [
+        "> **Review incomplete.** Some findings may be missing.",
+        *(f"> - {reason}" for reason in reasons),
+        "",
+    ]
+
+
 def render_markdown(report: Report) -> str:
     out = [f"# PR review: `{report.base}...{report.head}`", ""]
 
     if not report.files_reviewed:
         out += ["No reviewable changes were found.", ""]
-        if report.withheld:
-            out += [
-                "Withheld from review (may contain secrets): "
-                + ", ".join(f"`{path}`" for path in report.withheld),
-                "",
-            ]
+        out += _not_reviewed(report)
         return "\n".join(out)
 
+    out += _incomplete_banner(report)
     out += [f"Files reviewed: {len(report.files_reviewed)}", ""]
-    if report.withheld:
-        out += [
-            "Withheld from review (may contain secrets): "
-            + ", ".join(f"`{path}`" for path in report.withheld),
-            "",
-        ]
+    out += _not_reviewed(report)
     out += ["| Severity | Findings |", "| --- | --- |"]
     for severity in SEVERITY_ORDER:
         count = sum(1 for f in report.findings if f.finding.severity == severity)
@@ -45,6 +58,8 @@ def render_markdown(report: Report) -> str:
 
     if not report.findings:
         out += ["No supported findings.", ""]
+        if report.incomplete_reasons:
+            out += ["This does not mean the change is clean; see the notice above.", ""]
 
     for number, item in enumerate(report.findings, start=1):
         finding = item.finding
@@ -55,6 +70,7 @@ def render_markdown(report: Report) -> str:
             f"- **Severity:** {finding.severity}",
             f"- **Reviewers:** {', '.join(item.reviewers)}",
             "",
+            *([f"> {_one_line(item.note)}", ""] if item.note else []),
             finding.explanation.strip(),
             "",
             "**Evidence**",

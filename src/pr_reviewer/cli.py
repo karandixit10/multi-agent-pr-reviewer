@@ -11,7 +11,12 @@ from pr_reviewer.agent import DEFAULT_MAX_STEPS
 from pr_reviewer.editor import EDITOR_MAX_STEPS, consolidate, edit_with_agent
 from pr_reviewer.git_diff import GitError, load_review_context
 from pr_reviewer.llm import LLMClient
-from pr_reviewer.models import REVIEWER_NAMES, Report, ReviewContext
+from pr_reviewer.models import (
+    BLOCKING_SEVERITIES,
+    REVIEWER_NAMES,
+    Report,
+    ReviewContext,
+)
 from pr_reviewer.report import render_markdown
 from pr_reviewer.reviewers import DEFAULT_MAX_FILE_CHARS, run_reviewers
 from pr_reviewer.tools import RepoTools
@@ -19,6 +24,7 @@ from pr_reviewer.tools import RepoTools
 EXIT_OK = 0
 EXIT_FINDINGS = 1
 EXIT_ERROR = 2
+EXIT_INCOMPLETE = 3
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -71,7 +77,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-fail",
         action="store_true",
-        help="exit 0 even when critical or high findings are reported",
+        help="exit 0 even with critical or high findings or an incomplete review",
     )
     return parser
 
@@ -129,6 +135,7 @@ def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> 
             head=context.head,
             files_reviewed=[],
             withheld=context.withheld,
+            skipped=context.skipped,
         )
     else:
         if client is None:
@@ -156,9 +163,13 @@ def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> 
     if context.files and reviewers <= failed:
         print("pr-review: every reviewer failed", file=sys.stderr)
         return EXIT_ERROR
-    blocking = any(f.finding.severity in ("critical", "high") for f in report.findings)
-    if blocking and not args.no_fail:
+    if args.no_fail:
+        return EXIT_OK
+    if any(f.finding.severity in BLOCKING_SEVERITIES for f in report.findings):
         return EXIT_FINDINGS
+    if report.incomplete_reasons:
+        print("pr-review: review incomplete; see the report", file=sys.stderr)
+        return EXIT_INCOMPLETE
     return EXIT_OK
 
 

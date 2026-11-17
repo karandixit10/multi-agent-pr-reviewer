@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pr_reviewer.agent import run_agent
 from pr_reviewer.llm import LLMClient
 from pr_reviewer.models import (
+    BLOCKING_SEVERITIES,
     REVIEWER_NAMES,
     SEVERITY_ORDER,
     AgentError,
@@ -137,6 +138,7 @@ def _report(
         head=context.head,
         files_reviewed=[f.path for f in context.files],
         withheld=list(context.withheld),
+        skipped=list(context.skipped),
         findings=findings,
         filtered=filtered,
         invalid=list(result.invalid),
@@ -252,7 +254,9 @@ def apply_submission(
     """Turn the editor's submission into report entries.
 
     Candidates the editor did not account for are kept unchanged, and an edited
-    finding that is no longer grounded falls back to its strongest source.
+    finding that is no longer grounded falls back to its strongest source. The
+    editor cannot lower a merged finding below its strongest source, and a
+    rejected critical or high finding stays in the report marked as disputed.
     """
     used: set[int] = set()
     groups: list[ConsolidatedFinding] = []
@@ -275,14 +279,29 @@ def apply_submission(
         )
         if unsupported_reason(finding, context) is not None:
             finding = min(sources, key=_severity_rank)
+        strongest = min(sources, key=_severity_rank).severity
+        if SEVERITY_ORDER.index(finding.severity) > SEVERITY_ORDER.index(strongest):
+            # The editor may merge and reword, but never downgrade a reviewer.
+            finding = finding.model_copy(update={"severity": strongest})
         groups.append(ConsolidatedFinding(finding=finding, reviewers=reviewers))
 
     for rejection in submission.rejected:
         if rejection.id in candidates and rejection.id not in used:
             used.add(rejection.id)
+            rejected = candidates[rejection.id]
+            if rejected.severity in BLOCKING_SEVERITIES:
+                # A serious finding is never cleared by the editor alone.
+                groups.append(
+                    ConsolidatedFinding(
+                        finding=rejected,
+                        reviewers=[rejected.reviewer],
+                        note=f"Disputed by the editor: {rejection.reason}",
+                    )
+                )
+                continue
             filtered.append(
                 FilteredFinding(
-                    finding=candidates[rejection.id],
+                    finding=rejected,
                     reason=f"rejected by editor: {rejection.reason}",
                 )
             )

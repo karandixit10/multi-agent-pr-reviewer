@@ -9,7 +9,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pr_reviewer.models import FileDiff, Hunk, ReviewContext
+from pr_reviewer.models import FileDiff, Hunk, ReviewContext, SkippedFile
 from pr_reviewer.sensitive import is_sensitive_path
 
 _HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -132,6 +132,39 @@ def parse_diff(diff_text: str) -> list[tuple[str, list[Hunk]]]:
     ]
 
 
+def _changed_paths(repo: Path, base: str, head: str) -> list[tuple[str, str]]:
+    """``(status, path)`` for every file in ``base...head``, including renames."""
+    raw = run_git(
+        repo,
+        "diff",
+        "--name-status",
+        "-z",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        f"{base}...{head}",
+        "--",
+    )
+    tokens = raw.decode("utf-8", "replace").split("\0")
+    changed: list[tuple[str, str]] = []
+    i = 0
+    while i < len(tokens) and tokens[i]:
+        status = tokens[i]
+        if status[0] in "RC":
+            changed.append((status[0], tokens[i + 2]))
+            i += 3
+        else:
+            changed.append((status[0], tokens[i + 1]))
+            i += 2
+    return changed
+
+
+def _skip_reason(status: str) -> str:
+    if status == "D":
+        return "deleted"
+    return "binary file or no line changes"
+
+
 def load_review_context(
     repo: Path | str, base: str = "main", head: str = "HEAD"
 ) -> ReviewContext:
@@ -159,4 +192,12 @@ def load_review_context(
         files.append(
             FileDiff(path=path, hunks=hunks, source=source.decode("utf-8", "replace"))
         )
-    return ReviewContext(base=base, head=head, files=files, withheld=withheld)
+    seen = {f.path for f in files} | set(withheld)
+    skipped = [
+        SkippedFile(path=path, reason=_skip_reason(status))
+        for status, path in _changed_paths(repo, base, head)
+        if path not in seen
+    ]
+    return ReviewContext(
+        base=base, head=head, files=files, withheld=withheld, skipped=skipped
+    )

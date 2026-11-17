@@ -96,8 +96,15 @@ Options:
   more with their tools.
 - `--no-fail`: always exit 0 after writing the report.
 
-Exit codes: `0` no critical or high findings, `1` critical or high findings
-present, `2` Git error, missing API key, or every reviewer failed.
+Exit codes: `0` complete review with no critical or high findings, `1` critical
+or high findings present, `2` Git error, missing API key, or every reviewer
+failed, `3` review incomplete (a reviewer failed or returned invalid output, so
+findings may be missing). A critical or high finding wins over `3`.
+
+The editor can merge and reword findings but never lowers a finding below its
+strongest source. A critical or high finding it rejects stays in the report,
+marked as disputed. The report lists changed files that were not reviewed:
+withheld secrets files, deleted files, binary files and pure renames.
 
 Cost scales with steps: a full run is four agents with up to 12, 12, 12, and 10
 model calls, and each call resends the conversation so far.

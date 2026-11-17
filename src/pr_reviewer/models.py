@@ -8,6 +8,7 @@ ReviewerName = Literal["security", "correctness", "tests"]
 AgentName = Literal["security", "correctness", "tests", "editor"]
 Severity = Literal["critical", "high", "medium", "low"]
 
+BLOCKING_SEVERITIES: tuple[Severity, ...] = ("critical", "high")
 REVIEWER_NAMES: tuple[ReviewerName, ...] = ("security", "correctness", "tests")
 SEVERITY_ORDER: tuple[Severity, ...] = ("critical", "high", "medium", "low")
 
@@ -66,6 +67,13 @@ class FileDiff(BaseModel):
         )
 
 
+class SkippedFile(BaseModel):
+    """A changed file the reviewers never saw, with the reason."""
+
+    path: str
+    reason: str
+
+
 class ReviewContext(BaseModel):
     """Everything reviewers are allowed to see about a change."""
 
@@ -73,6 +81,7 @@ class ReviewContext(BaseModel):
     head: str
     files: list[FileDiff]
     withheld: list[str] = Field(default_factory=list)
+    skipped: list[SkippedFile] = Field(default_factory=list)
 
     def file(self, path: str) -> FileDiff | None:
         return next((f for f in self.files if f.path == path), None)
@@ -106,6 +115,7 @@ class ReviewResult(BaseModel):
 class ConsolidatedFinding(BaseModel):
     finding: Finding
     reviewers: list[ReviewerName]
+    note: str | None = None
 
 
 class FilteredFinding(BaseModel):
@@ -120,8 +130,24 @@ class Report(BaseModel):
     head: str
     files_reviewed: list[str]
     withheld: list[str] = Field(default_factory=list)
+    skipped: list[SkippedFile] = Field(default_factory=list)
     findings: list[ConsolidatedFinding] = Field(default_factory=list)
     filtered: list[FilteredFinding] = Field(default_factory=list)
     invalid: list[InvalidItem] = Field(default_factory=list)
     errors: list[AgentError] = Field(default_factory=list)
     usage: dict[str, Usage] = Field(default_factory=dict)
+
+    @property
+    def incomplete_reasons(self) -> list[str]:
+        """Ways this review may have missed findings; empty for a complete run."""
+        reasons = [
+            f"{error.agent} reviewer failed: {' '.join(error.message.split())}"
+            for error in self.errors
+            if error.agent != "editor"
+        ]
+        reasons += [
+            f"{item.agent} returned output that failed validation: "
+            f"{' '.join(item.reason.split())}"
+            for item in self.invalid
+        ]
+        return reasons

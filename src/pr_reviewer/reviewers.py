@@ -135,6 +135,12 @@ def render_context(
             + ", ".join(json.dumps(path) for path in context.withheld),
             "",
         ]
+    if context.skipped:
+        sections += [
+            "Changed but not shown (you cannot review their content): "
+            + ", ".join(f"{json.dumps(s.path)} ({s.reason})" for s in context.skipped),
+            "",
+        ]
     for file in context.files:
         diff = wrap("diff", _truncate(file.diff_text, max_file_chars), boundary)
         source = wrap("source", _numbered_excerpt(file, max_file_chars), boundary)

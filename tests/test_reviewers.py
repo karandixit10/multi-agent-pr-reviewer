@@ -2,7 +2,7 @@ import re
 
 from conftest import FakeLLMClient, raw_finding, submit_findings, tool_call
 
-from pr_reviewer.models import ReviewContext
+from pr_reviewer.models import ReviewContext, SkippedFile
 from pr_reviewer.reviewers import render_context, run_reviewers, submit_findings_tool
 
 
@@ -114,3 +114,10 @@ def test_submit_tool_schema_omits_reviewer():
     assert "reviewer" not in schema["properties"]
     assert "reviewer" not in schema["required"]
     assert schema["additionalProperties"] is False
+
+
+def test_render_context_lists_skipped_files(context):
+    skipped = context.model_copy(
+        update={"skipped": [SkippedFile(path="tests/test_app.py", reason="deleted")]}
+    )
+    assert '"tests/test_app.py" (deleted)' in render_context(skipped)

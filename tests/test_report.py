@@ -8,13 +8,21 @@ from conftest import (
     submit_report,
 )
 
-from pr_reviewer.cli import EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, load_dotenv, main
+from pr_reviewer.cli import (
+    EXIT_ERROR,
+    EXIT_FINDINGS,
+    EXIT_INCOMPLETE,
+    EXIT_OK,
+    load_dotenv,
+    main,
+)
 from pr_reviewer.models import (
     AgentError,
     ConsolidatedFinding,
     FilteredFinding,
     InvalidItem,
     Report,
+    SkippedFile,
     Usage,
 )
 from pr_reviewer.report import render_markdown
@@ -118,3 +126,74 @@ def test_cli_fails_when_every_reviewer_fails(git_repo, capsys):
     args = cli_args(git_repo, "--reviewer", "security")
     assert main(args, client=client) == EXIT_ERROR
     assert "Agent failed (security): down" in capsys.readouterr().out
+
+
+def test_incomplete_review_shows_a_banner_and_not_a_clean_bill():
+    report = Report(
+        base="a",
+        head="b",
+        files_reviewed=["app.py"],
+        errors=[AgentError(agent="security", message="gateway\ntimeout")],
+        invalid=[InvalidItem(agent="tests", reason="line: too small")],
+    )
+    markdown = render_markdown(report)
+
+    assert "> **Review incomplete.**" in markdown
+    assert "> - security reviewer failed: gateway timeout" in markdown
+    assert "> - tests returned output that failed validation: line: too small" in markdown
+    assert "does not mean the change is clean" in markdown
+
+
+def test_complete_review_has_no_banner_and_editor_fallback_is_not_incomplete():
+    report = Report(
+        base="a",
+        head="b",
+        files_reviewed=["app.py"],
+        errors=[AgentError(agent="editor", message="x; used rule-based merge")],
+    )
+    assert "Review incomplete" not in render_markdown(report)
+    assert report.incomplete_reasons == []
+
+
+def test_report_lists_skipped_and_withheld_files():
+    report = Report(
+        base="a",
+        head="b",
+        files_reviewed=["app.py"],
+        withheld=[".env"],
+        skipped=[SkippedFile(path="tests/test_app.py", reason="deleted")],
+    )
+    markdown = render_markdown(report)
+    assert "Withheld from review (may contain secrets): `.env`" in markdown
+    assert "Changed but not reviewed: `tests/test_app.py` (deleted)" in markdown
+
+
+def test_disputed_finding_note_is_rendered():
+    item = ConsolidatedFinding(
+        finding=make_finding(), reviewers=["security"], note="Disputed by the editor: x"
+    )
+    markdown = render_markdown(
+        Report(base="a", head="b", files_reviewed=["app.py"], findings=[item])
+    )
+    assert "> Disputed by the editor: x" in markdown
+
+
+def test_cli_exits_3_when_a_reviewer_fails_but_others_found_nothing(git_repo, capsys):
+    client = FakeLLMClient({"security": [RuntimeError("down")]})
+    args = cli_args(git_repo, "--editor", "rules")
+    assert main(args, client=client) == EXIT_INCOMPLETE
+    out = capsys.readouterr()
+    assert "Review incomplete" in out.out
+    assert "review incomplete" in out.err
+    assert main([*args, "--no-fail"], client=client) == EXIT_OK
+
+
+def test_cli_findings_win_over_incomplete(git_repo):
+    client = FakeLLMClient(
+        {
+            "security": [RuntimeError("down")],
+            "correctness": [submit_findings(raw_finding(reviewer="correctness"))],
+        }
+    )
+    args = cli_args(git_repo, "--editor", "rules")
+    assert main(args, client=client) == EXIT_FINDINGS
