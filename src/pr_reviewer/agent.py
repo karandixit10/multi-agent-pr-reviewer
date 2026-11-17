@@ -46,7 +46,10 @@ async def run_agent(
     """Let the model call ``tools`` until it calls ``submit_tool``.
 
     The final step, or any step after the context budget is exceeded, forces
-    the submit tool so every run ends with a submission or an error.
+    the submit tool so every run ends with a submission or an error. A submit
+    mixed with repository tools does not end the turn until those tools have
+    run. On a forced step the submission is then accepted; earlier, the model
+    must call submit alone after it has seen the tool results.
     """
     submit = submit_tool["name"]
     definitions = [*tools.definitions, submit_tool]
@@ -78,9 +81,10 @@ async def run_agent(
             raise AgentRunError("response truncated at max_tokens")
 
         messages.append({"role": "assistant", "content": _assistant_content(response)})
-        for call in response.tool_calls:
-            if call.name == submit:
-                return AgentOutcome(submission=call.input, usage=usage)
+        submit_calls = [call for call in response.tool_calls if call.name == submit]
+        repo_calls = [call for call in response.tool_calls if call.name != submit]
+        if submit_calls and not repo_calls:
+            return AgentOutcome(submission=submit_calls[0].input, usage=usage)
 
         if not response.tool_calls:
             messages.append(
@@ -90,6 +94,21 @@ async def run_agent(
 
         results = []
         for call in response.tool_calls:
+            if call.name == submit:
+                if not force:
+                    results.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": call.id,
+                            "content": (
+                                f"Ignored {submit} because other tools were called "
+                                "in the same response. Call it alone after using "
+                                "their results."
+                            ),
+                            "is_error": True,
+                        }
+                    )
+                continue
             try:
                 output = await asyncio.to_thread(tools.call, call.name, call.input)
                 is_error = False
@@ -103,6 +122,8 @@ async def run_agent(
                     "is_error": is_error,
                 }
             )
+        if submit_calls and force:
+            return AgentOutcome(submission=submit_calls[0].input, usage=usage)
         messages.append({"role": "user", "content": results})
 
     raise AgentRunError(f"no {submit} call after {max_steps} steps")

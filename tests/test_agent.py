@@ -2,7 +2,7 @@ import pytest
 from conftest import FakeLLMClient, submit_findings, tool_call
 
 from pr_reviewer.agent import AgentRunError, run_agent
-from pr_reviewer.llm import LLMResponse
+from pr_reviewer.llm import LLMResponse, ToolCall
 from pr_reviewer.reviewers import PROMPTS, submit_findings_tool
 
 
@@ -117,3 +117,51 @@ async def test_missing_submit_after_forced_step_raises(tools):
     client = FakeLLMClient({"security": [tool_call("list_files")]})
     with pytest.raises(AgentRunError, match="no submit_findings call"):
         await run(client, tools, max_steps=1)
+
+
+def _mixed_submit(submit_first: bool) -> LLMResponse:
+    submit = ToolCall(
+        id="submit", name="submit_findings", input={"findings": [{"title": "early"}]}
+    )
+    read = ToolCall(
+        id="c1",
+        name="read_file",
+        input={"path": "app.py", "start_line": 5, "end_line": 5},
+    )
+    calls = [submit, read] if submit_first else [read, submit]
+    return LLMResponse(tool_calls=calls, stop_reason="tool_use")
+
+
+async def test_forced_step_runs_tools_mixed_with_submit(tools, monkeypatch):
+    called = []
+    original = tools.call
+
+    def spy(name, arguments):
+        called.append(name)
+        return original(name, arguments)
+
+    monkeypatch.setattr(tools, "call", spy)
+    client = FakeLLMClient({"security": [_mixed_submit(submit_first=True)]})
+    outcome = await run(client, tools, max_steps=1)
+
+    assert called == ["read_file"]
+    assert outcome.submission == {"findings": [{"title": "early"}]}
+
+
+async def test_submit_mixed_with_tools_is_deferred(tools):
+    client = FakeLLMClient(
+        {
+            "security": [
+                _mixed_submit(submit_first=False),
+                submit_findings({"title": "x"}),
+            ]
+        }
+    )
+    outcome = await run(client, tools)
+
+    assert outcome.submission == {"findings": [{"title": "x"}]}
+    results = client.requests["security"][1]["messages"][-1]["content"]
+    by_id = {item["tool_use_id"]: item for item in results}
+    assert by_id["c1"]["is_error"] is False
+    assert "SELECT" in by_id["c1"]["content"]
+    assert by_id["submit"]["is_error"] is True

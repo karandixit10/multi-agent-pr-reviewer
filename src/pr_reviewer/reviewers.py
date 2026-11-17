@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from pr_reviewer.agent import DEFAULT_MAX_STEPS, run_agent
+from pr_reviewer.lines import split_lines
 from pr_reviewer.llm import LLMClient
 from pr_reviewer.models import (
     REVIEWER_NAMES,
@@ -101,7 +102,7 @@ def _truncate(text: str, limit: int) -> str:
 
 
 def _numbered_excerpt(file: FileDiff, max_chars: int) -> str:
-    lines = file.source.splitlines()
+    lines = split_lines(file.source)
     numbered = [f"{n:>5}  {text}" for n, text in enumerate(lines, start=1)]
     whole = "\n".join(numbered)
     if len(whole) <= max_chars:

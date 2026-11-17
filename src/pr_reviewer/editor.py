@@ -9,11 +9,19 @@ import json
 import re
 from collections.abc import Callable
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    model_validator,
+)
 
 from pr_reviewer.agent import run_agent
+from pr_reviewer.lines import split_lines
 from pr_reviewer.llm import LLMClient
 from pr_reviewer.models import (
     BLOCKING_SEVERITIES,
@@ -44,7 +52,7 @@ def _normalize(text: str) -> str:
 
 def _strip_diff_markers(text: str) -> str:
     return "\n".join(
-        line[1:] if line[:1] in "+- " else line for line in text.splitlines()
+        line[1:] if line[:1] in "+- " else line for line in split_lines(text)
     )
 
 
@@ -75,7 +83,7 @@ def _unchanged_file_reason(
     source = read_source(finding.file)
     if source is None:
         return not_in_diff
-    if finding.line > len(source.splitlines()):
+    if finding.line > len(split_lines(source)):
         return f"line {finding.line} is past the end of {finding.file}"
     if not _evidence_supported(finding.evidence, [_normalize(source)]):
         return "evidence does not appear in the source"
@@ -215,6 +223,16 @@ class EditorSubmission(BaseModel):
     findings: list[EditedFinding]
     rejected: list[Rejection] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def ids_used_once(self, info: ValidationInfo) -> Self:
+        candidate_ids = None
+        if info.context is not None:
+            candidate_ids = info.context.get("candidate_ids")
+        message = _id_assignment_error(self, candidate_ids)
+        if message:
+            raise ValueError(message)
+        return self
+
 
 def _inline_schema(model: type[BaseModel]) -> dict[str, Any]:
     schema = model.model_json_schema()
@@ -284,6 +302,29 @@ def _editor_prompt(candidates: dict[int, Finding], context: ReviewContext) -> st
     )
 
 
+def _id_assignment_error(
+    submission: EditorSubmission, candidate_ids: set[int] | None
+) -> str | None:
+    """Return why ``submission`` does not use each candidate id once."""
+    seen: list[int] = []
+    for finding in submission.findings:
+        seen.extend(finding.source_ids)
+    seen.extend(rejection.id for rejection in submission.rejected)
+    repeated = sorted({cid for cid in seen if seen.count(cid) > 1})
+    if repeated:
+        return f"candidate id used more than once: {repeated}"
+    if candidate_ids is None:
+        return None
+    missing = sorted(candidate_ids.difference(seen))
+    unknown = sorted(set(seen).difference(candidate_ids))
+    if missing or unknown:
+        return (
+            "every candidate id must appear exactly once "
+            f"(missing={missing}, unknown={unknown})"
+        )
+    return None
+
+
 def apply_submission(
     submission: EditorSubmission,
     candidates: dict[int, Finding],
@@ -292,24 +333,22 @@ def apply_submission(
 ) -> tuple[list[ConsolidatedFinding], list[FilteredFinding]]:
     """Turn the editor's submission into report entries.
 
-    Candidates the editor did not account for are kept unchanged, and an edited
-    finding that is no longer grounded falls back to its strongest source. The
-    editor cannot lower a merged finding below its strongest source, and a
-    rejected critical or high finding stays in the report marked as disputed.
+    Every candidate id must appear exactly once, in one finding's source_ids
+    or in rejected. Otherwise this raises ValueError and the caller falls back
+    to the rule-based merge. An edited finding that is no longer grounded
+    falls back to its strongest source. The editor cannot lower a merged
+    finding below its strongest source, and a rejected critical or high
+    finding stays in the report marked as disputed.
     """
-    used: set[int] = set()
+    message = _id_assignment_error(submission, set(candidates))
+    if message:
+        raise ValueError(message)
+
     groups: list[ConsolidatedFinding] = []
     filtered: list[FilteredFinding] = []
 
     for edited in submission.findings:
-        ids = [
-            i
-            for i in dict.fromkeys(edited.source_ids)
-            if i in candidates and i not in used
-        ]
-        if not ids:
-            continue
-        used.update(ids)
+        ids = list(edited.source_ids)
         sources = [candidates[i] for i in ids]
         reviewers = sorted({s.reviewer for s in sources}, key=REVIEWER_NAMES.index)
         finding = Finding(
@@ -332,31 +371,23 @@ def apply_submission(
         groups.append(ConsolidatedFinding(finding=finding, reviewers=reviewers))
 
     for rejection in submission.rejected:
-        if rejection.id in candidates and rejection.id not in used:
-            used.add(rejection.id)
-            rejected = candidates[rejection.id]
-            if rejected.severity in BLOCKING_SEVERITIES:
-                # A serious finding is never cleared by the editor alone.
-                groups.append(
-                    ConsolidatedFinding(
-                        finding=rejected,
-                        reviewers=[rejected.reviewer],
-                        note=f"Disputed by the editor: {rejection.reason}",
-                    )
-                )
-                continue
-            filtered.append(
-                FilteredFinding(
-                    finding=rejected,
-                    reason=f"rejected by editor: {rejection.reason}",
-                )
-            )
-
-    for cid, finding in candidates.items():
-        if cid not in used:
+        rejected = candidates[rejection.id]
+        if rejected.severity in BLOCKING_SEVERITIES:
+            # A serious finding is never cleared by the editor alone.
             groups.append(
-                ConsolidatedFinding(finding=finding, reviewers=[finding.reviewer])
+                ConsolidatedFinding(
+                    finding=rejected,
+                    reviewers=[rejected.reviewer],
+                    note=f"Disputed by the editor: {rejection.reason}",
+                )
             )
+            continue
+        filtered.append(
+            FilteredFinding(
+                finding=rejected,
+                reason=f"rejected by editor: {rejection.reason}",
+            )
+        )
 
     return _sort(groups), filtered
 
@@ -384,15 +415,17 @@ async def edit_with_agent(
             submit_tool=submit_report_tool(),
             max_steps=max_steps,
         )
-        submission = EditorSubmission.model_validate(outcome.submission)
+        submission = EditorSubmission.model_validate(
+            outcome.submission, context={"candidate_ids": set(candidates)}
+        )
+        findings, rejected = apply_submission(
+            submission, candidates, context, tools.try_read_source
+        )
     except ValidationError as exc:
         error = f"invalid submission: {exc.error_count()} validation error(s)"
     except Exception as exc:  # noqa: BLE001 - any editor failure uses the rules
         error = str(exc) or type(exc).__name__
     else:
-        findings, rejected = apply_submission(
-            submission, candidates, context, tools.try_read_source
-        )
         report = _report(result, context, findings, filtered + rejected)
         report.usage["editor"] = outcome.usage
         return report

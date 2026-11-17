@@ -130,18 +130,77 @@ async def test_editor_agent_merges_rejects_and_rewrites(context, tools):
     assert report.errors == []
 
 
-async def test_editor_keeps_unaccounted_and_falls_back_on_ungrounded(context, tools):
+async def test_ungrounded_edit_falls_back_to_its_source(context, tools):
     ungrounded = {**raw_finding(evidence="made up code"), "source_ids": [1]}
-    client = FakeLLMClient({"editor": [submit_report([ungrounded])]})
+    second = {
+        **raw_finding(title="Query built from raw string", severity="medium"),
+        "source_ids": [2],
+    }
+    third = {
+        **raw_finding(
+            title="No test for empty values",
+            line=4,
+            severity="low",
+            evidence="def find_user(conn, name):",
+        ),
+        "source_ids": [3],
+    }
+    client = FakeLLMClient({"editor": [submit_report([ungrounded, second, third])]})
     report = await edit_with_agent(candidates_result(), context, client, tools)
 
-    titles = [f.finding.title for f in report.findings]
-    assert titles == [
+    assert report.errors == []
+    assert [f.finding.title for f in report.findings] == [
         "SQL injection in find_user",
         "Query built from raw string",
         "No test for empty values",
     ]
     assert report.findings[0].finding.evidence == make_finding().evidence
+
+
+@pytest.mark.parametrize(
+    ("findings", "rejected"),
+    [
+        (
+            [
+                {**raw_finding(title="First rewrite"), "source_ids": [1, 2]},
+                {
+                    **raw_finding(
+                        title="Second rewrite",
+                        line=4,
+                        evidence="def find_user(conn, name):",
+                    ),
+                    "source_ids": [2],
+                },
+            ],
+            [{"id": 3, "reason": "unrelated"}],
+        ),
+        ([{**raw_finding(title="Only one"), "source_ids": [1]}], []),
+        (
+            [{**raw_finding(title="Kept and rejected"), "source_ids": [1]}],
+            [
+                {"id": 1, "reason": "no"},
+                {"id": 2, "reason": "no"},
+                {"id": 3, "reason": "no"},
+            ],
+        ),
+        (
+            [{**raw_finding(title="Unknown id"), "source_ids": [1, 99]}],
+            [{"id": 2, "reason": "no"}, {"id": 3, "reason": "no"}],
+        ),
+    ],
+)
+async def test_inexact_candidate_ids_fall_back_to_rules(
+    context, tools, findings, rejected
+):
+    client = FakeLLMClient({"editor": [submit_report(findings, rejected)]})
+    report = await edit_with_agent(candidates_result(), context, client, tools)
+
+    assert "invalid submission" in report.errors[0].message
+    assert "used rule-based merge" in report.errors[0].message
+    assert len(report.findings) == 3
+    assert report.usage.get("editor") is None
+    rewritten = {finding["title"] for finding in findings}
+    assert rewritten.isdisjoint(f.finding.title for f in report.findings)
 
 
 async def test_editor_failure_falls_back_to_rules(context, tools):
@@ -317,3 +376,13 @@ async def test_merged_finding_with_a_tests_source_keeps_the_test_location(repo_t
 
     assert [f.finding.file for f in report.findings] == ["tests/test_app.py"]
     assert report.findings[0].reviewers == ["security", "tests"]
+
+
+def test_a_finding_on_the_real_line_is_grounded_despite_form_feeds(context):
+    odd = context.model_copy(deep=True)
+    odd.files[0].source = "x\n" * 3 + "a\x0cb\n" + 'query = f"SELECT"\n' + "y\n" * 5
+    hunk = odd.files[0].hunks[0]
+    hunk.new_start, hunk.new_count, hunk.added_lines = 4, 3, [5]
+    finding = make_finding(line=5, evidence='query = f"SELECT"')
+    assert unsupported_reason(finding, odd) is None
+    assert unsupported_reason(make_finding(line=60), odd) is not None

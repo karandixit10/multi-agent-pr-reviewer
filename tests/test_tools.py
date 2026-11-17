@@ -2,7 +2,13 @@ import pytest
 from conftest import git
 
 from pr_reviewer.git_diff import load_review_context
-from pr_reviewer.tools import RepoTools, ToolError
+from pr_reviewer.tools import (
+    MAX_LIST_ENTRIES,
+    MAX_OUTPUT_CHARS,
+    MAX_SEARCH_LINES,
+    RepoTools,
+    ToolError,
+)
 
 
 def test_read_file_numbers_lines_and_respects_range(repo_tools):
@@ -126,3 +132,48 @@ def test_search_handles_unusual_paths(git_repo):
     tools = RepoTools(git_repo, load_review_context(git_repo, "main", "feature"))
     found = tools.call("search_code", {"pattern": "needle"})
     assert "we:ird.txt:1:needle here" in found
+
+
+def test_read_file_end_before_start_and_empty_file(git_repo):
+    (git_repo / "empty.py").write_text("")
+    git(git_repo, "add", "empty.py")
+    git(git_repo, "commit", "-q", "-m", "empty")
+    tools = RepoTools(git_repo, load_review_context(git_repo, "main", "feature"))
+
+    assert tools.call("read_file", {"path": "empty.py"}) == "empty.py is empty."
+    with pytest.raises(ToolError, match="end_line is before start_line"):
+        tools.call("read_file", {"path": "app.py", "start_line": 5, "end_line": 2})
+
+
+@pytest.mark.parametrize("pattern", ["(", "[a"])
+def test_invalid_regex_is_a_tool_error_not_a_crash(repo_tools, pattern):
+    with pytest.raises(ToolError, match="git grep failed"):
+        repo_tools.call("search_code", {"pattern": pattern})
+
+
+def test_search_and_listing_are_capped_with_a_marker(git_repo):
+    (git_repo / "many.txt").write_text("hit\n" * 250)
+    for i in range(320):
+        (git_repo / f"file{i}.txt").write_text("hit\n")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-q", "-m", "many files")
+    tools = RepoTools(git_repo, load_review_context(git_repo, "main", "feature"))
+
+    found = tools.call("search_code", {"pattern": "hit"}).splitlines()
+    assert len(found) == MAX_SEARCH_LINES + 1
+    assert found[-1] == "[... 470 more matches ...]"
+
+    listed = tools.call("list_files", {}).splitlines()
+    assert len(listed) == MAX_LIST_ENTRIES + 1
+    assert listed[-1].startswith("[... ") and listed[-1].endswith(" more files ...]")
+
+
+def test_tool_output_is_truncated_at_the_character_cap(git_repo):
+    (git_repo / "wide.txt").write_text(("x" * 200 + "\n") * 300)
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-q", "-m", "wide")
+    tools = RepoTools(git_repo, load_review_context(git_repo, "main", "feature"))
+
+    output = tools.call("read_file", {"path": "wide.txt"})
+    assert output.endswith("\n[... output truncated ...]")
+    assert len(output) <= MAX_OUTPUT_CHARS + len("\n[... output truncated ...]")

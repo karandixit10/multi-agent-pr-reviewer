@@ -9,6 +9,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pr_reviewer.lines import split_lines
 from pr_reviewer.models import FileDiff, Hunk, ReviewContext, SkippedFile
 from pr_reviewer.sensitive import is_sensitive_path
 
@@ -72,7 +73,7 @@ def parse_diff(diff_text: str) -> list[tuple[str, list[Hunk]]]:
     """
     files: list[_PendingFile] = []
     current: _PendingFile | None = None
-    lines = diff_text.splitlines()
+    lines = split_lines(diff_text)
     i = 0
     while i < len(lines):
         line = lines[i]

@@ -121,3 +121,21 @@ def test_submodule_change_is_skipped_instead_of_aborting_the_review(git_repo):
     assert [f.path for f in context.files] == ["app.py", "new.py"]
     skipped = {s.path: s.reason for s in context.skipped}
     assert skipped["vendor/lib"] == "submodule or unreadable file"
+
+
+def test_line_numbers_survive_form_feeds_and_unicode_separators(git_repo):
+    base = "".join(f"row {i}\x0cx y\n" for i in range(1, 31))
+    (git_repo / "legacy.txt").write_text(base, encoding="utf-8")
+    git(git_repo, "add", "legacy.txt")
+    git(git_repo, "commit", "-q", "-m", "legacy")
+    before = git(git_repo, "rev-parse", "HEAD").strip()
+    changed = base.replace("row 28\x0c", "row 28 CHANGED\x0c")
+    (git_repo / "legacy.txt").write_text(changed, encoding="utf-8")
+    git(git_repo, "commit", "-q", "-am", "change line 28")
+
+    context = load_review_context(git_repo, before, "feature")
+    legacy = context.file("legacy.txt")
+
+    assert legacy.changed_lines == {28}
+    assert (legacy.hunks[0].new_start, legacy.hunks[0].new_count) == (25, 6)
+    assert legacy.hunks[0].text.endswith("row 30\x0cx y")

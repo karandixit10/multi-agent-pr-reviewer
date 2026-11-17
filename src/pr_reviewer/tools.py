@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pr_reviewer.git_diff import GitError, run_git
+from pr_reviewer.lines import split_lines
 from pr_reviewer.models import ReviewContext
 from pr_reviewer.sensitive import is_sensitive_path
 
@@ -167,7 +168,7 @@ class RepoTools:
         path = _clean_path(path)
         start = _optional_int(start_line, "start_line") or 1
         end = _optional_int(end_line, "end_line")
-        lines = self._read_source(path).splitlines()
+        lines = split_lines(self._read_source(path))
         if not lines:
             return f"{path} is empty."
         if start > len(lines):
@@ -219,7 +220,7 @@ class RepoTools:
             raise ToolError(str(exc)) from None
         entries = [
             entry
-            for entry in raw.decode("utf-8", "replace").splitlines()
+            for entry in split_lines(raw.decode("utf-8", "replace"))
             if not is_sensitive_path(entry)
         ]
         if not entries:

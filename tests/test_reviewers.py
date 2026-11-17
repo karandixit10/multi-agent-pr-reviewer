@@ -148,3 +148,9 @@ async def test_malformed_submission_is_reported_by_run_reviewers(context, tools)
     result = await run_reviewers(context, client, tools, ["security"])
     assert result.findings == []
     assert [i.reason for i in result.invalid] == ["submission has no findings list"]
+
+
+def test_rendered_line_numbers_match_git_with_odd_separators(context):
+    odd = context.model_copy(deep=True)
+    odd.files[0].source = "one\nfoo\x0cbar\nbaz qux\nNEW LINE\nlast\n"
+    assert "    4  NEW LINE" in render_context(odd)
