@@ -103,9 +103,14 @@ def render_summary(report: Report, *, color: bool) -> str:
                     "dim",
                 )
             )
-    total = sum(u.input_tokens + u.output_tokens for u in report.usage.values())
-    if total:
-        lines.append(_paint(f"{total:,} tokens used", color, "dim"))
+    values = report.usage.values()
+    fresh = sum(u.input_tokens + u.cache_write_tokens + u.output_tokens for u in values)
+    cached = sum(u.cache_read_tokens for u in values)
+    if fresh or cached:
+        note = f"{fresh:,} tokens used"
+        if cached:
+            note += f" (+{cached:,} read from cache)"
+        lines.append(_paint(note, color, "dim"))
     lines.append("")
     return "\n".join(lines)
 

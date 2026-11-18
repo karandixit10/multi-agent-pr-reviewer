@@ -33,6 +33,8 @@ async def test_agent_uses_tools_then_submits(tools):
         "steps": 2,
         "input_tokens": 200,
         "output_tokens": 20,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
     }
     second = client.requests["security"][1]
     assert second["tools"] == [
@@ -165,3 +167,33 @@ async def test_submit_mixed_with_tools_is_deferred(tools):
     assert by_id["c1"]["is_error"] is False
     assert "SELECT" in by_id["c1"]["content"]
     assert by_id["submit"]["is_error"] is True
+
+
+async def test_cached_input_counts_toward_the_context_budget_and_usage(repo_tools):
+    from conftest import submit_findings
+
+    from pr_reviewer.llm import LLMResponse
+
+    class Cached(FakeLLMClient):
+        async def create(self, **kwargs):
+            response = await super().create(**kwargs)
+            return LLMResponse(
+                text=response.text,
+                tool_calls=response.tool_calls,
+                stop_reason=response.stop_reason,
+                input_tokens=10,
+                output_tokens=5,
+                cache_read_tokens=1_000,
+                cache_write_tokens=200,
+            )
+
+    client = Cached({"security": [submit_findings()]})
+    outcome = await run_agent(
+        client,
+        system=PROMPTS["security"],
+        prompt="p",
+        tools=repo_tools,
+        submit_tool=submit_findings_tool(),
+    )
+    assert outcome.usage.cache_read_tokens == 1_000
+    assert outcome.usage.cache_write_tokens == 200

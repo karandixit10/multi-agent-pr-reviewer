@@ -142,6 +142,11 @@ strongest source. A critical or high finding it rejects stays in the report,
 marked as disputed. The report lists changed files that were not reviewed:
 withheld secrets files, deleted files, binary files and pure renames.
 
+Prompt caching is on: each step marks the conversation so far as cacheable, so
+later steps of the same agent read it back at a fraction of the price. The report
+and terminal summary show cached reads separately from fresh tokens. Each agent
+has its own cache, because the system prompts differ.
+
 Cost scales with steps: a full run is four agents with up to 12, 12, 12, and 10
 model calls, and each call resends the conversation so far.
 

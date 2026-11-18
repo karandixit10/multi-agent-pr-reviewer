@@ -165,17 +165,22 @@ def render_markdown(report: Report) -> str:
         out += [
             "### Agent usage",
             "",
-            "| Agent | Steps | Input tokens | Output tokens |",
-            "| --- | --- | --- | --- |",
+            "| Agent | Steps | Input tokens | Cached reads | Output tokens |",
+            "| --- | --- | --- | --- | --- |",
         ]
         for agent, usage in report.usage.items():
             out.append(
                 f"| {agent} | {usage.steps} | {usage.input_tokens:,} "
-                f"| {usage.output_tokens:,} |"
+                f"| {usage.cache_read_tokens:,} | {usage.output_tokens:,} |"
             )
-        total_in = sum(u.input_tokens for u in report.usage.values())
-        total_out = sum(u.output_tokens for u in report.usage.values())
-        out.append(f"| **total** | | **{total_in:,}** | **{total_out:,}** |")
+        values = report.usage.values()
+        total_in = sum(u.input_tokens for u in values)
+        total_cached = sum(u.cache_read_tokens for u in values)
+        total_out = sum(u.output_tokens for u in values)
+        out.append(
+            f"| **total** | | **{total_in:,}** | **{total_cached:,}** "
+            f"| **{total_out:,}** |"
+        )
         out.append("")
 
     return "\n".join(out)

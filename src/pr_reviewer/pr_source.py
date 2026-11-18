@@ -21,6 +21,11 @@ _URL = re.compile(
 _SHORT = re.compile(r"^(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)#(?P<number>\d+)$")
 
 
+# Above this many files the prefetch could download a very large repository, so
+# agents fall back to path-scoped searches instead.
+MAX_PREFETCH_FILES = 3000
+
+
 @dataclass(frozen=True)
 class PullRequestRef:
     owner: str
@@ -79,6 +84,11 @@ def fetch_pull_request(
     url = clone_url or ref.clone_url
     base_branch = base_branch or pr_base_branch(ref)
     run_git(dest, "init", "-q")
+    # A blobless fetch can leave a commit-graph naming a commit this clone does
+    # not have, which makes ``git grep`` fail with "repo corruption". Nothing
+    # here needs the graph, so never write or read one.
+    run_git(dest, "config", "core.commitGraph", "false")
+    run_git(dest, "config", "fetch.writeCommitGraph", "false")
     run_git(dest, "remote", "add", "origin", url)
     if base_branch is None:
         out = run_git(dest, "ls-remote", "--symref", "origin", "HEAD", timeout=120)
@@ -102,4 +112,22 @@ def fetch_pull_request(
         raise GitError(
             f"could not fetch {ref} (is it a public repository and an existing PR?): {exc}"
         ) from exc
+    _prefetch_head_files(dest, head)
     return f"origin/{base_branch}", head
+
+
+def _prefetch_head_files(dest: Path, head: str) -> None:
+    """Download every file at ``head`` in one batch so ``git grep`` works.
+
+    In a blobless clone ``git grep`` fetches missing files one request at a
+    time, which takes minutes. Diffing against the empty tree makes git fetch
+    them together. Best effort: on failure searches just stay slow or scoped.
+    """
+    try:
+        listing = run_git(dest, "ls-tree", "-r", "--name-only", head)
+        if listing.count(b"\n") > MAX_PREFETCH_FILES:
+            return
+        empty = run_git(dest, "hash-object", "-t", "tree", "/dev/null").decode().strip()
+        run_git(dest, "diff", "--numstat", "--no-renames", empty, head, timeout=300)
+    except GitError:
+        return

@@ -58,8 +58,8 @@ def test_report_renders_findings_footer_and_usage():
     )
     assert "- Invalid output (tests): line: too small" in markdown
     assert "- Agent failed (correctness): timeout" in markdown
-    assert "| security | 3 | 1,200 | 80 |" in markdown
-    assert "| **total** | | **1,200** | **80** |" in markdown
+    assert "| security | 3 | 1,200 | 0 | 80 |" in markdown
+    assert "| **total** | | **1,200** | **0** | **80** |" in markdown
 
 
 def test_report_without_changes():

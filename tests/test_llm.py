@@ -81,3 +81,73 @@ def test_sdk_client_uses_base_url_env(monkeypatch):
         str(client._client.base_url).rstrip("/")
         == "https://bifrost.example.com/anthropic"
     )
+
+
+def test_cache_breakpoint_marks_last_block_without_mutating_input():
+    from pr_reviewer.llm import with_cache_breakpoint
+
+    messages = [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": [{"type": "text", "text": "a"}]},
+        {"role": "user", "content": [{"type": "tool_result", "content": "r"}]},
+    ]
+    marked = with_cache_breakpoint(messages)
+    assert marked[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert all(
+        "cache_control" not in b
+        for m in marked[:-1]
+        for b in m["content"]
+        if not isinstance(m["content"], str)
+    )
+    assert "cache_control" not in messages[-1]["content"][-1]
+    only = with_cache_breakpoint([{"role": "user", "content": "first"}])
+    assert only[0]["content"] == [
+        {"type": "text", "text": "first", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert with_cache_breakpoint([]) == []
+
+
+def test_client_sends_cache_control_and_reads_cache_usage():
+    import asyncio
+
+    seen = {}
+
+    class Messages:
+        async def create(self, **kwargs):
+            seen.update(kwargs)
+            return SimpleNamespace(
+                content=[],
+                stop_reason="end_turn",
+                usage=SimpleNamespace(
+                    input_tokens=10,
+                    output_tokens=5,
+                    cache_read_input_tokens=900,
+                    cache_creation_input_tokens=100,
+                ),
+            )
+
+    client = AnthropicClient(model="m", client=SimpleNamespace(messages=Messages()))
+    response = asyncio.run(
+        client.create(
+            system="s",
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            tool_choice={"type": "auto"},
+        )
+    )
+    assert seen["messages"][-1]["content"][-1]["cache_control"]
+    assert (response.cache_read_tokens, response.cache_write_tokens) == (900, 100)
+    assert response.context_tokens == 10 + 900 + 100 + 5
+
+    off = AnthropicClient(
+        model="m", cache=False, client=SimpleNamespace(messages=Messages())
+    )
+    asyncio.run(
+        off.create(
+            system="s",
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            tool_choice={"type": "auto"},
+        )
+    )
+    assert seen["messages"] == [{"role": "user", "content": "hi"}]

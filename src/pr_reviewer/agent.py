@@ -88,7 +88,9 @@ async def run_agent(
         usage.steps += 1
         usage.input_tokens += response.input_tokens
         usage.output_tokens += response.output_tokens
-        context_tokens = response.input_tokens + response.output_tokens
+        usage.cache_read_tokens += response.cache_read_tokens
+        usage.cache_write_tokens += response.cache_write_tokens
+        context_tokens = response.context_tokens
         if response.stop_reason == "max_tokens":
             raise AgentRunError("response truncated at max_tokens")
 
