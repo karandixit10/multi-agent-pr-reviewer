@@ -220,6 +220,10 @@ been run against real PRs, but quality is only lightly measured:
 - On the four multi-file bugs (changed file shown as hunk excerpts only) recall was
   12/12 over three runs, so excerpts did not hide those bugs. Larger or subtler
   cases are untested.
+- The latest full run (14 cases, about 212k tokens, one run) found 11/11 seeded
+  bugs with 3/3 clean controls clean. An earlier full run had 1/3 clean; both
+  misses were flaws in the sample cases, which are now fixed. One run is not a
+  guarantee, since controls flipped between runs in repeats.
 - The clean controls are fair by construction (they carry tests for the new code),
   so a clean score does not show the reviewer never raises "add more tests" nits.
 - Output varies between runs (findings and step counts), so single runs are
@@ -248,7 +252,7 @@ fifth is a clean control: it adds a helper, with tests, and breaks no caller.
 
 ```sh
 pr-review-eval --list            # no model calls
-pr-review-eval                   # all 14 cases, about 230k tokens
+pr-review-eval                   # all 14 cases, about 210-230k tokens
 pr-review-eval --case off-by-one --repeat 3
 ```
 
