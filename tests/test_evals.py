@@ -108,3 +108,31 @@ def test_run_case_end_to_end_with_scripted_model(tmp_path):
 def test_list_mode_needs_no_model(capsys):
     assert main(["--list"]) == 0
     assert "sql-injection" in capsys.readouterr().out
+
+
+def test_multi_file_cases_use_files_big_enough_for_excerpts(tmp_path):
+    multi = [c for c in CASES if c.name.startswith("multi-")]
+    assert len(multi) >= 4
+    for i, c in enumerate(multi):
+        repo, _ = build_repo(c, tmp_path / f"m{i}")
+        changed = [p for p in c.head if c.head[p] != c.base.get(p)]
+        assert any(len((repo / p).read_text()) > 3_000 for p in changed), c.name
+    for c in multi:
+        for bug in c.bugs:
+            assert bug.related, c.name
+            assert any(bug.related in p or bug.related in t for p, t in c.head.items())
+
+
+def test_finding_must_name_related_code_to_be_fully_found(tmp_path):
+    from pr_reviewer.evals.harness import verdict_for
+
+    c = case("multi-caller-contract")
+    _, labeled = build_repo(c, tmp_path)
+    path, line = labeled["units"][0]
+    vague = make_finding(file=path, line=line, explanation="returns the wrong thing")
+    named = make_finding(
+        file=path, line=line, explanation="invoice.py still formats it as dollars"
+    )
+    assert verdict_for(score(c, report_with(vague), labeled), "units") == "PARTIAL"
+    assert verdict_for(score(c, report_with(named), labeled), "units") == "FOUND"
+    assert verdict_for(score(c, report_with(), labeled), "units") == "MISSED"

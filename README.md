@@ -225,7 +225,7 @@ been run against real PRs, but quality is only lightly measured:
 
 ## Evaluation
 
-`pr-review-eval` runs the full pipeline (real model, so it costs tokens) on nine
+`pr-review-eval` runs the full pipeline (real model, so it costs tokens) on
 small labeled changes: seven with one seeded bug each (SQL injection, command
 injection, hard-coded secret, off-by-one, wrong sign, removed None guard,
 untested branch) and two clean controls. A bug counts as found when a finding is
@@ -233,13 +233,20 @@ in the same file within 3 lines of the labeled line. Any finding on a clean case
 is listed as a false positive; extra findings on buggy cases are listed for
 manual review.
 
+Five more cases are multi-file: the changed file is larger than 3,000 characters
+(so the prompt shows only hunk excerpts) and the bug depends on unchanged code
+elsewhere, such as a caller that relies on a removed guard or a changed return
+type. The label sits on the changed line, because findings may only cite changed
+lines. To count as FOUND, a finding must also mention the unchanged file or
+symbol that makes it a bug; on the right line without that, it is PARTIAL.
+
 ```sh
 pr-review-eval --list            # no model calls
 pr-review-eval                   # all cases, about 150k tokens
 pr-review-eval --case off-by-one --repeat 3
 ```
 
-The cases are deliberately simple and single-file, and output varies between
+The single-file cases are deliberately simple, and output varies between
 runs, so a perfect score shows the pipeline works on textbook bugs, not that it
 catches subtle ones. Add harder cases to `src/pr_reviewer/evals/cases.py`.
 
@@ -255,6 +262,6 @@ catches subtle ones. Add harder cases to `src/pr_reviewer/evals/cases.py`.
 - [x] Review any public GitHub PR by URL; review staged and uncommitted changes.
 - [x] Progress output, colored summary, and saved reports.
 - [x] Prompt caching and smaller prompts.
-- [ ] Add multi-file evaluation cases where the bug is outside the changed lines.
+- [x] Add multi-file evaluation cases where the bug is outside the changed lines.
 - [ ] Post findings back to a pull request (inline comments or a GitHub Action).
 - [ ] Support private repositories.

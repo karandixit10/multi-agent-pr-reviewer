@@ -1,7 +1,9 @@
 """Run the reviewer on labeled sample changes and score what it finds.
 
 Recall: a bug counts as found when a reported finding is in the same file and
-within ``LINE_TOLERANCE`` lines of a labeled line. Clean cases measure false
+within ``LINE_TOLERANCE`` lines of a labeled line. Multi-file cases name
+unchanged code (``BugLabel.related``) that a finding must also mention to be
+FOUND; a finding on the right line that does not is PARTIAL. Clean cases measure false
 alarms: any finding there is a false positive. Findings elsewhere in a buggy
 case are reported as "unlabeled" because they may be valid extra catches.
 """
@@ -28,6 +30,8 @@ class CaseResult:
     case: Case
     findings: list[ConsolidatedFinding]
     found: dict[str, bool]
+    # Found AND the finding mentions the unchanged code that makes it a bug.
+    grounded: dict[str, bool]
     unlabeled: list[ConsolidatedFinding]
     tokens: int = 0
     errors: list[str] = field(default_factory=list)
@@ -78,6 +82,8 @@ def score(
     labeled: dict[str, list[tuple[str, int]]],
 ) -> CaseResult:
     found = {bug.id: False for bug in case.bugs}
+    grounded = dict(found)
+    related = {bug.id: bug.related.lower() for bug in case.bugs}
     matched: set[int] = set()
     for index, item in enumerate(report.findings):
         for bug_id, spots in labeled.items():
@@ -87,6 +93,10 @@ def score(
                 for path, line in spots
             ):
                 found[bug_id] = True
+                f = item.finding
+                text = f"{f.title} {f.explanation} {f.evidence} {f.suggested_fix}".lower()
+                if related.get(bug_id, "") in text:
+                    grounded[bug_id] = True
                 matched.add(index)
     unlabeled = [f for i, f in enumerate(report.findings) if i not in matched]
     # Cache writes are billed input too; cache reads are counted separately.
@@ -98,6 +108,7 @@ def score(
         case=case,
         findings=list(report.findings),
         found=found,
+        grounded=grounded,
         unlabeled=unlabeled,
         tokens=tokens,
         errors=[f"{e.agent}: {e.message}" for e in report.errors],
@@ -118,9 +129,16 @@ async def run_case(case: Case, root: Path, client: LLMClient) -> CaseResult:
     return score(case, report, labeled)
 
 
+def verdict_for(result: CaseResult, bug_id: str) -> str:
+    if not result.found[bug_id]:
+        return "MISSED"
+    return "FOUND" if result.grounded[bug_id] else "PARTIAL"
+
+
 def summarize(results: list[CaseResult]) -> str:
     bugs = [(r, b) for r in results for b in r.case.bugs]
-    caught = sum(1 for r, b in bugs if r.found[b.id])
+    caught = sum(1 for r, b in bugs if verdict_for(r, b.id) == "FOUND")
+    partial = sum(1 for r, b in bugs if verdict_for(r, b.id) == "PARTIAL")
     clean = [r for r in results if r.case.clean]
     lines = [
         "",
@@ -135,7 +153,7 @@ def summarize(results: list[CaseResult]) -> str:
             )
             continue
         for bug in r.case.bugs:
-            verdict = "FOUND" if r.found[bug.id] else "MISSED"
+            verdict = verdict_for(r, bug.id)
             lines.append(
                 f"{r.case.name:<26}{bug.category + ':' + bug.id:<24}{verdict:<10}"
                 f"{len(r.unlabeled):<7}{r.tokens:,}"
@@ -145,7 +163,8 @@ def summarize(results: list[CaseResult]) -> str:
     clean_ok = sum(1 for r in clean if not r.findings)
     lines += [
         "-" * 75,
-        f"recall: {caught}/{len(bugs)} seeded bugs found",
+        f"recall: {caught}/{len(bugs)} seeded bugs found"
+        + (f" (+{partial} located without naming the related code)" if partial else ""),
         f"clean cases with no findings: {clean_ok}/{len(clean)}",
         f"total tokens: {sum(r.tokens for r in results):,}",
     ]
@@ -216,7 +235,7 @@ def main(argv: list[str] | None = None, client: LLMClient | None = None) -> int:
         client = AnthropicClient(model=args.model)
     results = asyncio.run(run_all(client, args.case, args.repeat))
     print(summarize(results))
-    caught = all(all(r.found.values()) for r in results)
+    caught = all(all(r.grounded.values()) for r in results)
     clean_ok = all(not r.findings for r in results if r.case.clean)
     return 0 if caught and clean_ok else 1
 

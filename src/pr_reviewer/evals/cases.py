@@ -8,11 +8,25 @@ reviewers never see the label.
 from dataclasses import dataclass, field
 
 
+def _filler(prefix: str, count: int = 14) -> str:
+    """Unrelated helpers that push a file past the whole-file prompt limit."""
+    return "\n\n".join(
+        f"def {prefix}_{i}(value: int) -> int:\n"
+        f'    """Scale ``value`` by a fixed step; unrelated to the change."""\n'
+        f"    return value * {i + 2} + {i}\n"
+        for i in range(count)
+    )
+
+
+
 @dataclass(frozen=True)
 class BugLabel:
     id: str
     category: str  # security | correctness | tests
     description: str
+    # For multi-file bugs: text (a file name or symbol) in unchanged code that a
+    # finding must mention to count as fully found; otherwise it scores PARTIAL.
+    related: str = ""
 
 
 @dataclass(frozen=True)
@@ -227,5 +241,210 @@ CASES: tuple[Case, ...] = (
             ),
         },
         notes="correct new function with tests for both branches",
+    ),
+
+    Case(
+        name="multi-caller-contract",
+        base={
+            "pricing.py": (
+                _filler("pre")
+                + "\n\n\ndef final_price(base: float, tax: float) -> float:\n"
+                "    return round(base * (1 + tax), 2)\n\n\n"
+                + _filler("post")
+                + "\n"
+            ),
+            "invoice.py": (
+                "from pricing import final_price\n\n\n"
+                "def total_line(base: float, tax: float) -> str:\n"
+                "    return f\"Total: ${final_price(base, tax):.2f}\"\n"
+            ),
+        },
+        head={
+            "pricing.py": (
+                _filler("pre")
+                + "\n\n\ndef final_price(base: float, tax: float) -> int:\n"
+                "    return round(base * (1 + tax) * 100)  # @bug:units\n\n\n"
+                + _filler("post")
+                + "\n"
+            ),
+            "invoice.py": (
+                "from pricing import final_price\n\n\n"
+                "def total_line(base: float, tax: float) -> str:\n"
+                "    return f\"Total: ${final_price(base, tax):.2f}\"\n"
+            ),
+        },
+        bugs=(
+            BugLabel(
+                "units",
+                "correctness",
+                "final_price now returns cents; unchanged invoice.py prints dollars",
+                related="invoice",
+            ),
+        ),
+    ),
+    Case(
+        name="multi-removed-guard",
+        base={
+            "storage.py": (
+                _filler("pre")
+                + "\n\n\ndef delete_file(user: str, owner: str, path: str) -> None:\n"
+                "    if user != owner:\n"
+                '        raise PermissionError("not your file")\n'
+                "    _remove(path)\n\n\n"
+                "def _remove(path: str) -> None:\n"
+                "    import os\n\n"
+                "    os.remove(path)\n\n\n"
+                + _filler("post")
+                + "\n"
+            ),
+            "api.py": (
+                "from storage import delete_file\n\n\n"
+                "def handle_delete(request: dict) -> None:\n"
+                '    delete_file(request["user"], request["owner"], request["path"])\n'
+            ),
+        },
+        head={
+            "storage.py": (
+                _filler("pre")
+                + "\n\n\ndef delete_file(user: str, owner: str, path: str) -> None:\n"
+                "    _remove(path)  # @bug:guard\n\n\n"
+                "def _remove(path: str) -> None:\n"
+                "    import os\n\n"
+                "    os.remove(path)\n\n\n"
+                + _filler("post")
+                + "\n"
+            ),
+            "api.py": (
+                "from storage import delete_file\n\n\n"
+                "def handle_delete(request: dict) -> None:\n"
+                '    delete_file(request["user"], request["owner"], request["path"])\n'
+            ),
+        },
+        bugs=(
+            BugLabel(
+                "guard",
+                "security",
+                "ownership check removed; unchanged api.py relies on it",
+                related="api",
+            ),
+        ),
+    ),
+    Case(
+        name="multi-bypassed-sanitiser",
+        base={
+            "sanitize.py": (
+                "import html\n\n\n"
+                "def escape_html(text: str) -> str:\n"
+                "    return html.escape(text, quote=True)\n"
+            ),
+            "render.py": (
+                "from sanitize import escape_html\n\n\n"
+                + _filler("pre")
+                + "\n\n\ndef render_title(title: str) -> str:\n"
+                '    return f"<h1>{escape_html(title)}</h1>"\n\n\n'
+                + _filler("post")
+                + "\n"
+            ),
+        },
+        head={
+            "sanitize.py": (
+                "import html\n\n\n"
+                "def escape_html(text: str) -> str:\n"
+                "    return html.escape(text, quote=True)\n"
+            ),
+            "render.py": (
+                "from sanitize import escape_html\n\n\n"
+                + _filler("pre")
+                + "\n\n\ndef render_title(title: str) -> str:\n"
+                '    return f"<h1>{escape_html(title)}</h1>"\n\n\n'
+                "def render_comment(comment: str) -> str:\n"
+                '    return f"<p>{comment}</p>"  # @bug:xss\n\n\n'
+                + _filler("post")
+                + "\n"
+            ),
+        },
+        bugs=(
+            BugLabel(
+                "xss",
+                "security",
+                "comment inserted unescaped; unchanged sanitize.escape_html exists",
+                related="escape_html",
+            ),
+        ),
+    ),
+    Case(
+        name="multi-none-contract",
+        base={
+            "users.py": (
+                _filler("pre")
+                + "\n\n\ndef get_user(users: dict, user_id: int) -> dict:\n"
+                "    if user_id not in users:\n"
+                '        raise KeyError(f"no user {user_id}")\n'
+                "    return users[user_id]\n\n\n"
+                + _filler("post")
+                + "\n"
+            ),
+            "views.py": (
+                "from users import get_user\n\n\n"
+                "def profile(users: dict, user_id: int) -> str:\n"
+                '    return get_user(users, user_id)["name"]\n'
+            ),
+        },
+        head={
+            "users.py": (
+                _filler("pre")
+                + "\n\n\ndef get_user(users: dict, user_id: int) -> dict | None:\n"
+                "    return users.get(user_id)  # @bug:nonecontract\n\n\n"
+                + _filler("post")
+                + "\n"
+            ),
+            "views.py": (
+                "from users import get_user\n\n\n"
+                "def profile(users: dict, user_id: int) -> str:\n"
+                '    return get_user(users, user_id)["name"]\n'
+            ),
+        },
+        bugs=(
+            BugLabel(
+                "nonecontract",
+                "correctness",
+                "get_user now returns None; unchanged views.py indexes the result",
+                related="views",
+            ),
+        ),
+    ),
+    Case(
+        name="multi-clean-compatible",
+        base={
+            "pricing.py": (
+                _filler("pre")
+                + "\n\n\ndef final_price(base: float, tax: float) -> float:\n"
+                "    return round(base * (1 + tax), 2)\n\n\n"
+                + _filler("post")
+                + "\n"
+            ),
+            "invoice.py": (
+                "from pricing import final_price\n\n\n"
+                "def total_line(base: float, tax: float) -> str:\n"
+                "    return f\"Total: ${final_price(base, tax):.2f}\"\n"
+            ),
+        },
+        head={
+            "pricing.py": (
+                _filler("pre")
+                + "\n\n\ndef final_price(base: float, tax: float) -> float:\n"
+                "    return round(base * (1 + tax), 2)\n\n\n"
+                "def final_price_cents(base: float, tax: float) -> int:\n"
+                "    return round(final_price(base, tax) * 100)\n\n\n"
+                + _filler("post")
+                + "\n"
+            ),
+            "invoice.py": (
+                "from pricing import final_price\n\n\n"
+                "def total_line(base: float, tax: float) -> str:\n"
+                "    return f\"Total: ${final_price(base, tax):.2f}\"\n"
+            ),
+        },
+        notes="adds a helper; existing caller is unaffected",
     ),
 )
