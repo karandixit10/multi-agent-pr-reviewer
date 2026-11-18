@@ -86,7 +86,7 @@ it so the SDK does not send a different credential.
 export ANTHROPIC_BASE_URL=https://<your-bifrost-host>/anthropic
 export ANTHROPIC_API_KEY=sk-bf-...
 export PR_REVIEWER_MODEL=<opus model name from Bifrost>
-pr-review --output report.md          # current branch against the default branch
+pr-review                             # current branch against the default branch
 pr-review https://github.com/owner/repo/pull/123   # any public PR
 pr-review owner/repo#123              # same, shorthand
 pr-review --staged                    # what you are about to commit
@@ -94,8 +94,10 @@ pr-review --uncommitted               # working tree, including new files
 ```
 
 Progress and a colored summary (verdict, severity counts, one line per finding) go
-to stderr while the full report goes to stdout or `--output`. Color is used only
-on a terminal and honours `NO_COLOR`; `--quiet` silences stderr. Add `-v` to watch each agent's steps and tool calls
+to stderr. The full report is saved to `reports/<what>-<timestamp>.md` (the folder
+is created and git-ignored); use `--output FILE` to choose a path or `--stdout`
+to print it instead. Color is used only on a terminal and honours `NO_COLOR`;
+`--quiet` silences stderr. Add `-v` to watch each agent's steps and tool calls
 live.
 
 A PR argument makes a temporary blobless clone, fetches `refs/pull/<n>/head`

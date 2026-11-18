@@ -194,7 +194,7 @@ def test_cli_loads_a_tracked_env_file_when_asked_explicitly(git_repo, capsys):
 
 def test_cli_fails_when_every_reviewer_fails(git_repo, capsys):
     client = FakeLLMClient({"security": [RuntimeError("down")]})
-    args = cli_args(git_repo, "--reviewer", "security")
+    args = cli_args(git_repo, "--reviewer", "security", "--stdout")
     assert main(args, client=client) == EXIT_ERROR
     assert "Agent failed (security): down" in capsys.readouterr().out
 
@@ -217,7 +217,9 @@ def test_incomplete_review_shows_a_banner_and_not_a_clean_bill():
 
     assert "> **Review incomplete.**" in markdown
     assert "> - security reviewer failed: gateway timeout" in markdown
-    assert "> - tests returned output that failed validation: line: too small" in markdown
+    assert (
+        "> - tests returned output that failed validation: line: too small" in markdown
+    )
     assert "does not mean the change is clean" in markdown
 
 
@@ -257,7 +259,7 @@ def test_disputed_finding_note_is_rendered():
 
 def test_cli_exits_3_when_a_reviewer_fails_but_others_found_nothing(git_repo, capsys):
     client = FakeLLMClient({"security": [RuntimeError("down")]})
-    args = cli_args(git_repo, "--editor", "rules")
+    args = cli_args(git_repo, "--editor", "rules", "--stdout")
     assert main(args, client=client) == EXIT_INCOMPLETE
     out = capsys.readouterr()
     assert "Review incomplete" in out.out
@@ -286,7 +288,15 @@ def test_cli_with_no_changes_skips_the_model_and_the_api_key(
     git_repo, monkeypatch, capsys
 ):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    args = ["--repo", str(git_repo), "--base", "feature", "--head", "feature"]
+    args = [
+        "--repo",
+        str(git_repo),
+        "--base",
+        "feature",
+        "--head",
+        "feature",
+        "--stdout",
+    ]
     assert main(args) == EXIT_OK
     assert "No reviewable changes were found." in capsys.readouterr().out
 
@@ -317,7 +327,8 @@ def test_cli_staged_reviews_the_index(git_repo, capsys):
     git(git_repo, "add", "wip.py")
     client = FakeLLMClient({})
     code = main(
-        ["--repo", str(git_repo), "--staged", "--editor", "rules"], client=client
+        ["--repo", str(git_repo), "--staged", "--editor", "rules", "--stdout"],
+        client=client,
     )
     out = capsys.readouterr()
     assert code == 0
@@ -455,3 +466,47 @@ def test_describe_call_is_readable():
     )
     assert describe_call("search_code", {"pattern": "eval"}) == "search_code 'eval'"
     assert describe_call("list_files", {"path": "src"}) == "list_files src"
+
+
+def test_report_is_saved_under_reports_by_default(
+    git_repo, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    client = FakeLLMClient({})
+    main(cli_args(git_repo, "--editor", "rules"), client=client)
+    captured = capsys.readouterr()
+    saved = list((tmp_path / "reports").glob("*.md"))
+    assert len(saved) == 1 and saved[0].name.startswith("main...feature-")
+    assert "# PR review" in saved[0].read_text()
+    assert "# PR review" not in captured.out
+    assert f"wrote reports/{saved[0].name}" in captured.err
+
+
+def test_stdout_flag_skips_the_reports_folder(git_repo, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    main(cli_args(git_repo, "--editor", "rules", "--stdout"), client=FakeLLMClient({}))
+    assert "# PR review" in capsys.readouterr().out
+    assert not (tmp_path / "reports").exists()
+
+
+def test_explicit_output_wins_over_the_reports_folder(git_repo, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "nested" / "r.md"
+    main(
+        cli_args(git_repo, "--editor", "rules", "--output", str(out)),
+        client=FakeLLMClient({}),
+    )
+    assert out.is_file() and not (tmp_path / "reports").exists()
+
+
+def test_default_report_path_is_filename_safe():
+    from datetime import datetime
+
+    from pr_reviewer.cli import default_report_path
+
+    path = default_report_path(
+        "https://github.com/o/r/pull/1", datetime(2026, 11, 18, 9, 5, 7)
+    )
+    assert path.parent.name == "reports" and "/" not in path.name
+    assert path.name.endswith("-20261118-090507.md")
+    assert default_report_path("///").name.startswith("review-")

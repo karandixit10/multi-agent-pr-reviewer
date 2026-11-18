@@ -8,7 +8,7 @@ description: Run the multi-agent reviewer on a GitHub PR, the current branch, or
 ## Rules
 
 - Run from the repo root so `./.env` (API key, gateway URL) is found. Never print, copy or commit `.env`.
-- Always pass `-v` so progress is visible, and `--output <file>` so the report is saved. Write reports outside the repo (e.g. `/tmp/prr-live/`) unless the user names a path.
+- Always pass `-v` so progress is visible. Reports are saved to `reports/` (git-ignored) by default; pass `--output <file>` only if the user names a path, and tell the user the saved path.
 - Estimate first with `--dry-run` when the change is unfamiliar or large. It makes no model calls. Stop and ask before reviewing more than ~30 files.
 - Use `--no-fail` so findings do not turn into a failing shell exit. It forces the exit code to 0 (except exit 2 for errors), so take the verdict from the coloured summary banner (NO ISSUES FOUND, REVIEW SUGGESTED, CHANGES REQUESTED, INCOMPLETE REVIEW) and the saved report, not from `$?`. Without `--no-fail` the codes are 0 ok, 1 critical/high, 2 error, 3 incomplete.
 - Real runs call the paid API (~15–70k tokens for small PRs). Do not repeat a run just to re-read output; read the saved report.
@@ -17,7 +17,7 @@ description: Run the multi-agent reviewer on a GitHub PR, the current branch, or
 ## Commands
 
 ```sh
-pr-review owner/repo#123 -v --output /tmp/prr-live/report.md --no-fail
+pr-review owner/repo#123 -v --no-fail
 pr-review --staged -v --no-fail            # what is about to be committed
 pr-review --uncommitted -v --no-fail       # working tree incl. new files
 pr-review --base origin/main --head HEAD -v --no-fail

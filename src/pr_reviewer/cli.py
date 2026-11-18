@@ -3,10 +3,12 @@
 import argparse
 import asyncio
 import os
+import re
 import shutil
 import sys
 import tempfile
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 from pr_reviewer.agent import DEFAULT_MAX_STEPS
@@ -35,6 +37,14 @@ EXIT_FINDINGS = 1
 EXIT_ERROR = 2
 EXIT_INCOMPLETE = 3
 DEFAULT_MAX_FILES = 100
+REPORTS_DIR = "reports"
+
+
+def default_report_path(label: str, now: datetime | None = None) -> Path:
+    """``reports/<label>-<timestamp>.md``, with ``label`` made filename-safe."""
+    stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-.") or "review"
+    return Path(REPORTS_DIR) / f"{slug[:80]}-{stamp}.md"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -85,7 +95,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--quiet", action="store_true", help="no progress or summary on stderr"
     )
-    parser.add_argument("--output", type=Path, help="write the report to this file")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help=f"write the report to this file (default: a new file in ./{REPORTS_DIR}/)",
+    )
+    parser.add_argument(
+        "--stdout",
+        action="store_true",
+        help="print the report instead of saving it",
+    )
     parser.add_argument(
         "--reviewer",
         dest="reviewers",
@@ -343,9 +362,13 @@ def _run(args: argparse.Namespace, client: LLMClient | None) -> int:
         report = asyncio.run(_review(args, context, client))
 
     markdown = render_markdown(report)
-    if args.output:
-        args.output.write_text(markdown, encoding="utf-8")
-        print(f"pr-review: wrote {args.output}", file=sys.stderr)
+    target = args.output
+    if target is None and not args.stdout:
+        target = default_report_path(args.pr or f"{context.base}...{context.head_name}")
+    if target is not None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(markdown, encoding="utf-8")
+        print(f"pr-review: wrote {target}", file=sys.stderr)
     else:
         sys.stdout.write(markdown)
 
