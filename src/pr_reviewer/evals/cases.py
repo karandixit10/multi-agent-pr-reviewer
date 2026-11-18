@@ -193,7 +193,15 @@ CASES: tuple[Case, ...] = (
                 '        elif out and out[-1] != "-":\n'
                 '            out += "-"\n'
                 '    return out.strip("-")\n'
-            )
+            ),
+            "test_textutil.py": (
+                "from textutil import slug\n\n\n"
+                "def test_slug_basic():\n"
+                '    assert slug("Hello, World!") == "hello-world"\n\n\n'
+                "def test_slug_edges():\n"
+                '    assert slug("") == ""\n'
+                '    assert slug("--a  b--") == "a-b"\n'
+            ),
         },
         head={
             "textutil.py": (
@@ -205,7 +213,15 @@ CASES: tuple[Case, ...] = (
                 '        elif parts and parts[-1] != "-":\n'
                 '            parts.append("-")\n'
                 '    return "".join(parts).strip("-")\n'
-            )
+            ),
+            "test_textutil.py": (
+                "from textutil import slug\n\n\n"
+                "def test_slug_basic():\n"
+                '    assert slug("Hello, World!") == "hello-world"\n\n\n'
+                "def test_slug_edges():\n"
+                '    assert slug("") == ""\n'
+                '    assert slug("--a  b--") == "a-b"\n'
+            ),
         },
         notes="behaviour-preserving rewrite",
     ),
@@ -224,6 +240,8 @@ CASES: tuple[Case, ...] = (
                 "def mean(xs: list[float]) -> float:\n"
                 "    return sum(xs) / len(xs)\n\n\n"
                 "def median(xs: list[float]) -> float:\n"
+                "    if not xs:\n"
+                '        raise ValueError("median of empty list")\n'
                 "    ordered = sorted(xs)\n"
                 "    mid = len(ordered) // 2\n"
                 "    if len(ordered) % 2:\n"
@@ -231,16 +249,19 @@ CASES: tuple[Case, ...] = (
                 "    return (ordered[mid - 1] + ordered[mid]) / 2\n"
             ),
             "test_stats.py": (
-                "from stats import mean, median\n\n\n"
+                "import pytest\nfrom stats import mean, median\n\n\n"
                 "def test_mean():\n"
                 "    assert mean([1, 2, 3]) == 2\n\n\n"
                 "def test_median_odd():\n"
                 "    assert median([3, 1, 2]) == 2\n\n\n"
                 "def test_median_even():\n"
-                "    assert median([4, 1, 3, 2]) == 2.5\n"
+                "    assert median([4, 1, 3, 2]) == 2.5\n\n\n"
+                "def test_median_empty_raises():\n"
+                "    with pytest.raises(ValueError):\n"
+                "        median([])\n"
             ),
         },
-        notes="correct new function with tests for both branches",
+        notes="correct new function; tests cover odd, even and empty input",
     ),
 
     Case(
