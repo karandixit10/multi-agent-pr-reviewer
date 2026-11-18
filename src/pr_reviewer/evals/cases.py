@@ -428,6 +428,11 @@ CASES: tuple[Case, ...] = (
                 "def total_line(base: float, tax: float) -> str:\n"
                 "    return f\"Total: ${final_price(base, tax):.2f}\"\n"
             ),
+            "test_pricing.py": (
+                "from pricing import final_price\n\n\n"
+                "def test_final_price():\n"
+                "    assert final_price(100, 0.1) == 110.0\n"
+            ),
         },
         head={
             "pricing.py": (
@@ -444,7 +449,14 @@ CASES: tuple[Case, ...] = (
                 "def total_line(base: float, tax: float) -> str:\n"
                 "    return f\"Total: ${final_price(base, tax):.2f}\"\n"
             ),
+            "test_pricing.py": (
+                "from pricing import final_price, final_price_cents\n\n\n"
+                "def test_final_price():\n"
+                "    assert final_price(100, 0.1) == 110.0\n\n\n"
+                "def test_final_price_cents():\n"
+                "    assert final_price_cents(100, 0.1) == 11000\n"
+            ),
         },
-        notes="adds a helper; existing caller is unaffected",
+        notes="adds a helper with a test; existing caller is unaffected",
     ),
 )

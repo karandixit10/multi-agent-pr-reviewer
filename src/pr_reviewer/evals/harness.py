@@ -142,27 +142,27 @@ def summarize(results: list[CaseResult]) -> str:
     clean = [r for r in results if r.case.clean]
     lines = [
         "",
-        f"{'case':<26}{'expected':<24}{'result':<10}{'extra':<7}tokens",
-        "-" * 75,
+        f"{'case':<26}{'expected':<28}{'result':<10}{'extra':<7}tokens",
+        "-" * 79,
     ]
     for r in results:
         if r.case.clean:
             verdict = "OK" if not r.findings else f"{len(r.findings)} FALSE POS"
             lines.append(
-                f"{r.case.name:<26}{'(clean)':<24}{verdict:<10}{'':<7}{r.tokens:,}"
+                f"{r.case.name:<26}{'(clean)':<28}{verdict:<10}{'':<7}{r.tokens:,}"
             )
             continue
         for bug in r.case.bugs:
             verdict = verdict_for(r, bug.id)
             lines.append(
-                f"{r.case.name:<26}{bug.category + ':' + bug.id:<24}{verdict:<10}"
+                f"{r.case.name:<26}{bug.category + ':' + bug.id:<28}{verdict:<10}"
                 f"{len(r.unlabeled):<7}{r.tokens:,}"
             )
         for error in r.errors:
             lines.append(f"    ! {error}")
     clean_ok = sum(1 for r in clean if not r.findings)
     lines += [
-        "-" * 75,
+        "-" * 79,
         f"recall: {caught}/{len(bugs)} seeded bugs found"
         + (f" (+{partial} located without naming the related code)" if partial else ""),
         f"clean cases with no findings: {clean_ok}/{len(clean)}",
