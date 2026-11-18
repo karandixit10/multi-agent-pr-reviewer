@@ -1,0 +1,128 @@
+# What is implemented and how to run it
+
+`pr-review` runs three specialist AI reviewers (security, correctness, tests) on a code change. An editor agent then merges their findings into one report.
+
+If `pr-review` is not on your PATH, use `python -m pr_reviewer.cli ...` with a Python 3.11+ interpreter. The same goes for `pr-review-eval` and `python -m pr_reviewer.evals.harness`.
+
+## Setup
+
+```sh
+pip install -e '.[dev]'          # Python 3.11+; installs pr-review and pr-review-eval
+export ANTHROPIC_API_KEY=...     # or put it in ./.env (never commit .env)
+export ANTHROPIC_BASE_URL=...    # only if you use a gateway
+export PR_REVIEWER_MODEL=...     # optional; or pass --model
+```
+
+## Flow
+
+```text
+pr-review [owner/repo#N | PR URL | --staged | --uncommitted | (current branch)]
+ 1. Resolve the change     PR: temp blobless clone + fetch refs/pull/N/head and base
+                           --staged: git write-tree
+                           --uncommitted: throwaway index, add -A, write-tree
+                           default: base auto-detected (origin/HEAD, main, master)
+ 2. Filter                 secret-looking files withheld; binaries/deletes skipped (listed in report)
+                           diff text wrapped in per-run random tags (prompt-injection defence)
+ 3. Build the prompt       small files whole; larger files as hunk excerpts (±20 lines);
+                           .md/.json/.lock etc. diff-only; 60k-char budget, code first
+ 4. Three reviewers        security | correctness | tests, concurrent tool-use loops
+                           read-only tools: read_file, search_code, list_files, get_diff
+ 5. Editor agent           grounds, merges, rewords, applies a severity floor
+                           falls back to rules if the editor fails
+ 6. Output                 reports/<what>-<timestamp>.md + coloured summary on stderr
+```
+
+## Review a change
+
+| Feature | Command |
+| --- | --- |
+| Public GitHub PR | `pr-review owner/repo#123` or `pr-review https://github.com/owner/repo/pull/123` |
+| Current branch against the auto-detected base | `pr-review` |
+| Choose base and head | `pr-review --base origin/main --head HEAD` |
+| Staged changes | `pr-review --staged` |
+| Working tree, including new files | `pr-review --uncommitted` |
+| Another local repo | `pr-review --repo /path/to/repo` |
+
+Only public GitHub repositories are supported. A merged PR shows 0 files.
+
+## Control what runs and what it costs
+
+| Feature | Command |
+| --- | --- |
+| Estimate cost with no model calls | `pr-review owner/repo#123 --dry-run` |
+| Cap the number of files (default 100) | `--max-files N` |
+| Run only some reviewers | `--reviewer security --reviewer tests` |
+| Rule-based editor instead of the agent | `--editor rules` |
+| Pick the model | `--model <name>` |
+| Step limits (defaults 12 and 10) | `--max-steps N`, `--editor-max-steps N` |
+| Prompt size | `--max-prompt-chars N` (default 60000), `--max-file-chars N`, `--context-lines N` (default 20) |
+| Load settings from a file | `--env-file path` (default `./.env`) |
+
+## Output
+
+| Feature | Command |
+| --- | --- |
+| Report saved to `./reports/` (git-ignored) | default, no flag |
+| Choose the report path | `--output path.md` |
+| Print the report instead of saving | `--stdout` |
+| Show each agent step live | `-v` |
+| No progress or summary on stderr | `--quiet` |
+| Do not fail the shell on findings | `--no-fail` |
+
+Exit codes: `0` ok, `1` critical or high findings, `2` error, `3` incomplete. `--no-fail` forces `0` except for `2`, so read the verdict from the summary banner or the report.
+
+Typical runs:
+
+```sh
+pr-review owner/repo#123 --dry-run          # check size first
+pr-review owner/repo#123 -v --no-fail       # real review, live steps
+pr-review --staged -v --no-fail             # before committing
+```
+
+## Evaluation
+
+`pr-review-eval` builds a small git repo per case, runs the real pipeline, and scores it. It calls the paid API.
+
+| Feature | Command |
+| --- | --- |
+| List the 14 cases (no model calls) | `pr-review-eval --list` |
+| Run all cases (about 210-230k tokens) | `pr-review-eval` |
+| Run one case | `pr-review-eval --case off-by-one` |
+| Repeat each case | `pr-review-eval --case off-by-one --repeat 3` |
+| Pick the model | `pr-review-eval --model <name>` |
+
+Cases:
+- **Single-file bugs (7):** SQL injection, command injection, hardcoded secret, off-by-one, wrong operator, None dereference, untested new branch.
+- **Multi-file bugs (4):** the changed file is over 3,000 characters (excerpts only) and the bug depends on unchanged code: return-unit change vs an unchanged caller, removed ownership check, unescaped value beside an unused sanitiser, getter that now returns `None`. A finding must name the unchanged file or symbol to be FOUND; otherwise it is PARTIAL.
+- **Clean controls (3):** any finding counts as a false positive.
+
+The harness exits 0 only if every bug is fully FOUND and every control is clean.
+
+## Claude Code skills
+
+In `.claude/skills/`: `/review-pr` (review a PR, branch or uncommitted changes), `/run-checks` (pytest and ruff), `/run-eval` (score the reviewer).
+
+## Tests and lint
+
+```sh
+python -m ruff check --no-cache src tests
+python -m pytest -q -p no:cacheprovider -W error
+```
+
+Tests use a scripted `FakeLLMClient` and never call the real API.
+
+## Implemented
+
+- **Review core:** three concurrent reviewer agents with read-only tools, plus an editor agent with a rule-based fallback. Findings are grounded: the file must be in the diff, the line within 3 of a hunk, and the evidence quoted from the source. Security and correctness reviewers cannot cite unchanged files. The tests reviewer may cite an existing test file.
+- **Input modes:** local branch, `--staged`, `--uncommitted`, and any public GitHub PR.
+- **Safety:** prompt-injection boundary tags, a secrets deny-list, a restricted `.env` loader, and reviewed code is never executed.
+- **Cost control:** prompt caching, hunk excerpts, a total prompt budget, step limits, `--dry-run`. On `pallets/click#3827` (one run each) fresh tokens fell from 504k to 185k.
+- **Output:** Markdown report, coloured terminal summary, live `-v` view, exit codes.
+- **Evaluation:** 14 labeled cases. In the latest full run (one run, 212,545 tokens) 11/11 seeded bugs were found and 3/3 clean controls were clean.
+- **Quality checks:** 222 tests pass and lint is clean.
+
+## Not implemented or not verified
+
+- **Not built:** posting findings back to a PR (inline comments or a GitHub Action), private repositories, a UI.
+- **Not verified:** Python 3.11 (only 3.12 was tested), very large diffs, recall on subtle bugs.
+- **Variance:** output varies between runs, so single runs are anecdotes. Clean controls flipped between runs in earlier repeats.
