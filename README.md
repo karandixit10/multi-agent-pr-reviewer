@@ -214,10 +214,14 @@ reports/             # Saved reviews (git-ignored)
 A working proof of concept. It reviews local changes and public GitHub PRs and has
 been run against real PRs, but quality is only lightly measured:
 
-- The labeled evaluation has nine small, single-file cases. A perfect score on
-  them shows the pipeline works on textbook bugs, not that it catches subtle ones.
-- It is not known whether hunk excerpts make reviewers miss bugs outside the
-  changed lines; the evaluation cannot show this yet.
+- The labeled evaluation has fourteen small cases (nine single-file, five
+  multi-file). A perfect score on them shows the pipeline works on fairly direct
+  bugs, not that it catches subtle ones.
+- On the four multi-file bugs (changed file shown as hunk excerpts only) recall was
+  12/12 over three runs, so excerpts did not hide those bugs. Larger or subtler
+  cases are untested.
+- The clean controls are fair by construction (they carry tests for the new code),
+  so a clean score does not show the reviewer never raises "add more tests" nits.
 - Output varies between runs (findings and step counts), so single runs are
   anecdotes.
 - Only public GitHub repositories are supported, and nothing is posted back to the
@@ -228,7 +232,8 @@ been run against real PRs, but quality is only lightly measured:
 `pr-review-eval` runs the full pipeline (real model, so it costs tokens) on
 small labeled changes: seven with one seeded bug each (SQL injection, command
 injection, hard-coded secret, off-by-one, wrong sign, removed None guard,
-untested branch) and two clean controls. A bug counts as found when a finding is
+untested branch) and two clean controls (a refactor and a feature, both with
+tests). A bug counts as found when a finding is
 in the same file within 3 lines of the labeled line. Any finding on a clean case
 is listed as a false positive; extra findings on buggy cases are listed for
 manual review.
@@ -238,11 +243,12 @@ Five more cases are multi-file: the changed file is larger than 3,000 characters
 elsewhere, such as a caller that relies on a removed guard or a changed return
 type. The label sits on the changed line, because findings may only cite changed
 lines. To count as FOUND, a finding must also mention the unchanged file or
-symbol that makes it a bug; on the right line without that, it is PARTIAL.
+symbol that makes it a bug; on the right line without that, it is PARTIAL. The
+fifth is a clean control: it adds a helper, with tests, and breaks no caller.
 
 ```sh
 pr-review-eval --list            # no model calls
-pr-review-eval                   # all cases, about 150k tokens
+pr-review-eval                   # all 14 cases, about 230k tokens
 pr-review-eval --case off-by-one --repeat 3
 ```
 
@@ -258,7 +264,7 @@ catches subtle ones. Add harder cases to `src/pr_reviewer/evals/cases.py`.
 - [x] Generate Markdown reports with source references.
 - [x] Turn reviewers and the editor into tool-using agents.
 - [x] Evaluate valid findings and known-bug detection on labeled sample diffs
-      (nine simple cases).
+      (fourteen simple cases, including five multi-file).
 - [x] Review any public GitHub PR by URL; review staged and uncommitted changes.
 - [x] Progress output, colored summary, and saved reports.
 - [x] Prompt caching and smaller prompts.
