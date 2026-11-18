@@ -128,6 +128,12 @@ Options:
 - `--model NAME`: overrides `PR_REVIEWER_MODEL`.
 - `--max-file-chars N`: per-file budget for the initial prompt. Agents can read
   more with their tools.
+- `--context-lines N` (default 20): source lines shown around each changed hunk.
+  Files under about 3,000 characters are sent whole; larger ones get excerpts.
+  Prose and data files (`.md`, `.rst`, `.txt`, `.json`, ...) show only their diff.
+- `--max-prompt-chars N` (default 60,000): total budget for the initial prompt.
+  Code is included before prose; files that do not fit are listed so the agents
+  read them with `get_diff` and `read_file`. At least one file is always sent.
 - `--no-fail`: exit 0 despite critical or high findings or an incomplete review.
   It does not hide exit code 2, so a CI job still fails when the tool did no
   review at all.

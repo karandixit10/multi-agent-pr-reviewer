@@ -510,3 +510,10 @@ def test_default_report_path_is_filename_safe():
     assert path.parent.name == "reports" and "/" not in path.name
     assert path.name.endswith("-20261118-090507.md")
     assert default_report_path("///").name.startswith("review-")
+
+
+@pytest.mark.parametrize("flag", ["--context-lines", "--max-prompt-chars"])
+def test_cli_rejects_bad_prompt_limits(git_repo, capsys, flag):
+    value = "-1" if flag == "--context-lines" else "0"
+    assert main(cli_args(git_repo, flag, value)) == EXIT_ERROR
+    assert "--context-lines" in capsys.readouterr().err

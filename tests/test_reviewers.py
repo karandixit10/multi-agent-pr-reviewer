@@ -154,3 +154,60 @@ def test_rendered_line_numbers_match_git_with_odd_separators(context):
     odd = context.model_copy(deep=True)
     odd.files[0].source = "one\nfoo\x0cbar\nbaz qux\nNEW LINE\nlast\n"
     assert "    4  NEW LINE" in render_context(odd)
+
+
+def _big_file(context, path="app.py", lines=800):
+    big = context.model_copy(deep=True)
+    big.files[0].path = path
+    big.files[0].source = "\n".join(f"line {n}" for n in range(1, lines + 1))
+    return big
+
+
+def test_large_files_get_hunk_excerpts_not_the_whole_file(context):
+    big = _big_file(context)
+    prompt = render_context(big, context_lines=5)
+    assert "line 5" in prompt
+    assert "line 700" not in prompt
+
+
+def test_small_files_are_sent_whole(context):
+    small = context.model_copy(deep=True)
+    small.files[0].source = "\n".join(f"line {n}" for n in range(1, 60))
+    assert "line 59" in render_context(small, context_lines=0)
+
+
+def test_prose_files_show_only_their_diff(context):
+    docs = _big_file(context, path="CHANGES.md")
+    prompt = render_context(docs)
+    assert "<source" not in prompt and "line 700" not in prompt
+    assert re.search(r'path="CHANGES.md"', prompt)
+
+
+def test_prompt_budget_leaves_overflow_files_for_the_tools(context):
+    from pr_reviewer.models import FileDiff
+
+    many = context.model_copy(deep=True)
+    base = many.files[0]
+    many.files = [
+        FileDiff(path=f"m{i}.py", hunks=base.hunks, source=base.source)
+        for i in range(30)
+    ]
+    prompt = render_context(many, max_prompt_chars=6_000)
+    assert "Too large to include here" in prompt
+    assert 'path="m0.py"' in prompt and 'path="m29.py"' not in prompt
+    # A single file over the budget is still shown: never send nothing.
+    assert 'path="m0.py"' in render_context(many, max_prompt_chars=10)
+
+
+def test_code_is_prioritised_over_prose_when_over_budget(context):
+    from pr_reviewer.models import FileDiff
+
+    mixed = context.model_copy(deep=True)
+    base = mixed.files[0]
+    mixed.files = [
+        FileDiff(path="NOTES.md", hunks=base.hunks, source=base.source),
+        FileDiff(path="core.py", hunks=base.hunks, source=base.source),
+    ]
+    one_file = len(render_context(mixed.model_copy(update={"files": mixed.files[1:]})))
+    prompt = render_context(mixed, max_prompt_chars=one_file + 50)
+    assert 'path="core.py"' in prompt and 'path="NOTES.md"' not in prompt

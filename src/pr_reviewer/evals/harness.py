@@ -89,7 +89,11 @@ def score(
                 found[bug_id] = True
                 matched.add(index)
     unlabeled = [f for i, f in enumerate(report.findings) if i not in matched]
-    tokens = sum(u.input_tokens + u.output_tokens for u in report.usage.values())
+    # Cache writes are billed input too; cache reads are counted separately.
+    tokens = sum(
+        u.input_tokens + u.cache_write_tokens + u.output_tokens
+        for u in report.usage.values()
+    )
     return CaseResult(
         case=case,
         findings=list(report.findings),

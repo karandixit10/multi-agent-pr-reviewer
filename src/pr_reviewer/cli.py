@@ -28,7 +28,12 @@ from pr_reviewer.models import (
 )
 from pr_reviewer.pr_source import fetch_pull_request, parse_pr_ref
 from pr_reviewer.report import render_markdown
-from pr_reviewer.reviewers import DEFAULT_MAX_FILE_CHARS, run_reviewers
+from pr_reviewer.reviewers import (
+    DEFAULT_CONTEXT_LINES,
+    DEFAULT_MAX_FILE_CHARS,
+    DEFAULT_MAX_PROMPT_CHARS,
+    run_reviewers,
+)
 from pr_reviewer.terminal import render_summary, use_color
 from pr_reviewer.tools import RepoTools
 
@@ -146,6 +151,24 @@ def _parser() -> argparse.ArgumentParser:
         help="per-file budget for the initial prompt, in characters",
     )
     parser.add_argument(
+        "--max-prompt-chars",
+        type=int,
+        default=DEFAULT_MAX_PROMPT_CHARS,
+        help=(
+            "total budget for the initial prompt, in characters; files beyond it "
+            f"are left for the agents to read (default: {DEFAULT_MAX_PROMPT_CHARS})"
+        ),
+    )
+    parser.add_argument(
+        "--context-lines",
+        type=int,
+        default=DEFAULT_CONTEXT_LINES,
+        help=(
+            "lines of source shown around each changed hunk "
+            f"(default: {DEFAULT_CONTEXT_LINES})"
+        ),
+    )
+    parser.add_argument(
         "--no-fail",
         action="store_true",
         help=(
@@ -184,6 +207,8 @@ async def _review(
         names,
         max_steps=args.max_steps,
         max_file_chars=args.max_file_chars,
+        context_lines=args.context_lines,
+        max_prompt_chars=args.max_prompt_chars,
         on_done=reviewer_done,
         on_event=agent_event if args.verbose else None,
     )
@@ -296,7 +321,14 @@ def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> 
 def _estimate(context: ReviewContext, args: argparse.Namespace) -> str:
     from pr_reviewer.reviewers import render_context
 
-    prompt_tokens = len(render_context(context, args.max_file_chars)) // 4
+    prompt = render_context(
+        context,
+        args.max_file_chars,
+        context_lines=args.context_lines,
+        max_prompt_chars=args.max_prompt_chars,
+    )
+    # Code with numbered lines runs about 2.5-3 characters per token.
+    prompt_tokens = len(prompt) // 3
     calls = len(args.reviewers or REVIEWER_NAMES) * args.max_steps + args.editor_max_steps
     return (
         f"initial prompt about {prompt_tokens:,} tokens per reviewer; "
@@ -306,6 +338,12 @@ def _estimate(context: ReviewContext, args: argparse.Namespace) -> str:
 
 def _run(args: argparse.Namespace, client: LLMClient | None) -> int:
     _apply_env_file(args)
+    if args.context_lines < 0 or args.max_prompt_chars < 1:
+        print(
+            "pr-review: --context-lines must be >= 0 and --max-prompt-chars >= 1",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
     if args.max_steps < 1 or args.editor_max_steps < 1:
         print("pr-review: step limits must be at least 1", file=sys.stderr)
         return EXIT_ERROR
