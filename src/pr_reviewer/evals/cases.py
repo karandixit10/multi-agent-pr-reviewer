@@ -455,6 +455,10 @@ CASES: tuple[Case, ...] = (
                 "    assert final_price(100, 0.1) == 110.0\n\n\n"
                 "def test_final_price_cents():\n"
                 "    assert final_price_cents(100, 0.1) == 11000\n"
+                "    assert final_price_cents(19.99, 0.2) == 2399\n\n\n"
+                "def test_final_price_cents_zero_tax_and_zero_base():\n"
+                "    assert final_price_cents(50, 0) == 5000\n"
+                "    assert final_price_cents(0, 0.1) == 0\n"
             ),
         },
         notes="adds a helper with a test; existing caller is unaffected",
