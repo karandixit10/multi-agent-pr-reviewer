@@ -13,34 +13,61 @@ findings into a Markdown report.
 
 ```mermaid
 flowchart LR
-    diff[Git diff and source] --> sec[Security agent]
-    diff --> cor[Correctness agent]
-    diff --> tst[Tests agent]
+    src["Change<br/>(PR URL, branch, --staged, --uncommitted)"] --> ctx[Diff and source<br/>secrets withheld]
+    ctx --> sec[Security agent]
+    ctx --> cor[Correctness agent]
+    ctx --> tst[Tests agent]
     sec --> ground[Grounding check]
     cor --> ground
     tst --> ground
     ground --> editor[Editor agent]
-    editor --> report[Markdown report]
+    editor --> report[reports/*.md<br/>+ colored summary]
 ```
 
-1. Read the local Git diff (`base...head`) and the head-revision source of each
-   changed file.
-2. Run the three reviewer agents concurrently. Each starts from the diff, then
-   uses read-only tools (`read_file`, `search_code`, `list_files`, `get_diff`)
-   to investigate callers, validation, and tests before calling
-   `submit_findings`.
-3. Validate every finding with Pydantic and drop any that are not grounded in
-   the change: unknown file, line far from a changed hunk, or evidence that
-   does not appear in the source.
-4. The editor agent merges duplicates by meaning, verifies doubtful claims with
-   the same tools, rejects weak findings with a reason, and rewrites the rest.
-   If it fails, a deterministic rule-based merge is used instead.
-5. Write a report with file, line, severity, reviewers, evidence, suggested
-   fix, everything that was filtered out, and per-agent token usage.
+1. **Pick the change.** A GitHub PR (`owner/repo#123` or its URL) is fetched into a
+   temporary blobless clone; otherwise the local `base...head` range, the staged
+   index (`--staged`) or the working tree (`--uncommitted`). The base branch is
+   auto-detected when `--base` is not given.
+2. **Build the context.** Parse the diff, withhold files that look like secrets,
+   list binary, deleted and renamed files as "not reviewed", and build one prompt:
+   each diff plus source around its hunks (small files whole, prose files
+   diff-only, total capped by `--max-prompt-chars`).
+3. **Run the three reviewers concurrently.** Each starts from that prompt, then
+   uses read-only tools (`read_file`, `search_code`, `list_files`, `get_diff`) to
+   check callers, validation and tests before calling `submit_findings`. With
+   `-v` you see each step and tool call as it happens.
+4. **Ground the findings.** Validate every finding with Pydantic and drop any that
+   are not supported by the change: unknown file, line far from a changed hunk,
+   or evidence that does not appear in the source. (The tests reviewer may also
+   cite an existing, unchanged test file.)
+5. **Edit.** The editor agent merges duplicates by meaning, verifies doubtful
+   claims with the same tools, rejects weak findings with a reason, and rewrites
+   the rest. If it fails, a deterministic rule-based merge is used instead.
+6. **Report.** Save a Markdown report (verdict, findings table, per-file table,
+   evidence, suggested fix, what was filtered out, token usage) to `reports/` and
+   print a colored summary on stderr.
 
-Agents only see Git objects at the head revision. They cannot write files or
-run reviewed code. Each agent has a step limit, and the last step forces it to
+Agents only see Git objects at the head revision. They cannot write files or run
+reviewed code, and PR code is never checked out or executed. Untrusted content is
+wrapped in per-run random tags, and the prompts tell agents to ignore instructions
+found inside it. Each agent has a step limit, and the last step forces it to
 submit.
+
+## What's been added
+
+Beyond the original local-diff reviewer:
+
+| Area | What it does |
+| --- | --- |
+| Agentic reviewers and editor | Tool-using agents with step and context budgets, instead of one-shot prompts. |
+| Hardening | Prompt-injection defence, secrets-file withholding, a restricted `.env` loader, grounding of every finding, severity floor for the editor, and an "incomplete review" signal (exit code 3) when a reviewer fails. |
+| Review any public PR | `pr-review owner/repo#123` fetches the PR into a temporary clone and reviews it. |
+| Review before committing | `--staged` and `--uncommitted`, plus automatic base-branch detection. |
+| Live feedback | Progress on stderr, `-v` for every agent step and tool call, and a colored verdict summary. |
+| Better reports | Verdict line, findings-at-a-glance table, per-file table, severity badges, token totals, saved to a git-ignored `reports/` folder. |
+| Cost controls | Prompt caching, smaller prompts (`--context-lines`, `--max-prompt-chars`), `--max-files`, and `--dry-run` with a size estimate. |
+| Evaluation | `pr-review-eval` scores recall and false positives on labeled sample changes. |
+| Claude Code skills | `review-pr`, `run-checks` and `run-eval` in `.claude/skills/`. |
 
 ## Stack
 
@@ -58,7 +85,9 @@ ruff check src tests
 ```
 
 Tests use a scripted fake model client and temporary Git repositories; they
-never call a real API.
+never call a real API. In Claude Code, the `run-checks`, `review-pr` and
+`run-eval` skills in `.claude/skills/` describe how to run the checks, a review
+and the evaluation safely.
 
 ## Configuration
 
@@ -161,21 +190,38 @@ model calls, and each call resends the conversation so far.
 ```text
 src/pr_reviewer/
   models.py          # Finding schema and shared review data
-  git_diff.py        # Safe git invocation and unified-diff parsing
-  llm.py             # Model client (Anthropic SDK, gateway-compatible)
+  git_diff.py        # Safe git invocation, diff parsing, base detection, snapshots
+  pr_source.py       # PR URL parsing, temporary clone, fetch and prefetch
+  llm.py             # Model client (Anthropic SDK, gateway-compatible), prompt caching
   tools.py           # Read-only repository tools for agents
-  agent.py           # Tool-use loop with step and context budgets
-  reviewers.py       # Reviewer agent prompts and concurrent runs
+  agent.py           # Tool-use loop with step and context budgets, live events
+  reviewers.py       # Reviewer prompts, prompt building, concurrent runs
   editor.py          # Grounding check, editor agent, rule-based fallback
   report.py          # Markdown rendering
+  terminal.py        # Colored terminal summary
+  sensitive.py       # Secrets-file deny-list
+  untrusted.py       # Per-run boundary tags for untrusted content
+  lines.py           # Git-compatible line splitting
   cli.py             # pr-review command
+  evals/             # Labeled cases and the pr-review-eval harness
 tests/               # pytest suite with scripted fake model client
+.claude/skills/      # review-pr, run-checks, run-eval for Claude Code
+reports/             # Saved reviews (git-ignored)
 ```
 
 ## Status
 
-MVP. The local agentic workflow is implemented; evaluation and GitHub
-integration are not.
+A working proof of concept. It reviews local changes and public GitHub PRs and has
+been run against real PRs, but quality is only lightly measured:
+
+- The labeled evaluation has nine small, single-file cases. A perfect score on
+  them shows the pipeline works on textbook bugs, not that it catches subtle ones.
+- It is not known whether hunk excerpts make reviewers miss bugs outside the
+  changed lines; the evaluation cannot show this yet.
+- Output varies between runs (findings and step counts), so single runs are
+  anecdotes.
+- Only public GitHub repositories are supported, and nothing is posted back to the
+  PR. The suite has only been run on Python 3.12.
 
 ## Evaluation
 
@@ -205,5 +251,10 @@ catches subtle ones. Add harder cases to `src/pr_reviewer/evals/cases.py`.
 - [x] Generate Markdown reports with source references.
 - [x] Turn reviewers and the editor into tool-using agents.
 - [x] Evaluate valid findings and known-bug detection on labeled sample diffs
-      (nine simple cases; harder and multi-file cases still to add).
-- [ ] Add optional GitHub pull request integration.
+      (nine simple cases).
+- [x] Review any public GitHub PR by URL; review staged and uncommitted changes.
+- [x] Progress output, colored summary, and saved reports.
+- [x] Prompt caching and smaller prompts.
+- [ ] Add multi-file evaluation cases where the bug is outside the changed lines.
+- [ ] Post findings back to a pull request (inline comments or a GitHub Action).
+- [ ] Support private repositories.
