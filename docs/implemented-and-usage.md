@@ -7,7 +7,7 @@ If `pr-review` is not on your PATH, use `python -m pr_reviewer.frontends.cli ...
 ## Setup
 
 ```sh
-pip install -e '.[dev]'          # Python 3.11+; installs pr-review and pr-review-eval
+pip install -e '.[dev]'          # Python 3.11+; installs pr-review, pr-review-eval and pr-review-ui
 export ANTHROPIC_API_KEY=...     # or put it in ./.env (never commit .env)
 export ANTHROPIC_BASE_URL=...    # only if you use a gateway
 export PR_REVIEWER_MODEL=...     # optional; or pass --model
@@ -79,6 +79,25 @@ pr-review owner/repo#123 -v --no-fail       # real review, live steps
 pr-review --staged -v --no-fail             # before committing
 ```
 
+## Web UI
+
+```sh
+pr-review-ui                       # open http://127.0.0.1:8000
+pr-review-ui --port 9000 --reports-dir ./reports
+```
+
+| Feature | How |
+| --- | --- |
+| Review a public PR | paste `owner/repo#123` or a PR URL, pick reviewers and editor |
+| Estimate cost with no model calls | **Preview** button (`POST /api/preview`) |
+| Start a review | **Run review** (`POST /api/runs`), enabled after a preview |
+| Watch agents live | log on the page (`GET /api/runs/{id}/events`, Server-Sent Events) |
+| See the result | verdict, findings, model, tokens per agent (including cache reads), duration |
+| Past runs | listed on the page (`GET /api/runs`), read back from `reports/` |
+| Markdown report | link on the page (`GET /api/runs/{id}/report.md`) |
+
+It binds to `127.0.0.1` with no sign-in, accepts only public GitHub PRs, and runs one review at a time. Install the extra with `pip install -e '.[ui]'`.
+
 ## Evaluation
 
 `pr-review-eval` builds a small git repo per case, runs the real pipeline, and scores it. It calls the paid API.
@@ -115,14 +134,15 @@ Tests use a scripted `FakeLLMClient` and never call the real API.
 
 - **Review core:** three concurrent reviewer agents with read-only tools, plus an editor agent with a rule-based fallback. Findings are grounded: the file must be in the diff, the line within 3 of a hunk, and the evidence quoted from the source. Security and correctness reviewers cannot cite unchanged files. The tests reviewer may cite an existing test file.
 - **Input modes:** local branch, `--staged`, `--uncommitted`, and any public GitHub PR.
+- **Web UI:** `pr-review-ui` with preview, live progress, findings, model and token usage, and run history, backed by a small HTTP API.
 - **Safety:** prompt-injection boundary tags, a secrets deny-list, a restricted `.env` loader, and reviewed code is never executed.
 - **Cost control:** prompt caching, hunk excerpts, a total prompt budget, step limits, `--dry-run`. On `pallets/click#3827` (one run each) fresh tokens fell from 504k to 185k.
 - **Output:** Markdown report, coloured terminal summary, live `-v` view, exit codes.
 - **Evaluation:** 14 labeled cases. In the latest full run (one run, 212,545 tokens) 11/11 seeded bugs were found and 3/3 clean controls were clean.
-- **Quality checks:** 222 tests pass and lint is clean.
+- **Quality checks:** 235 tests pass and lint is clean.
 
 ## Not implemented or not verified
 
-- **Not built:** posting findings back to a PR (inline comments or a GitHub Action), private repositories, a UI.
+- **Not built:** posting findings back to a PR (inline comments or a GitHub Action), private repositories.
 - **Not verified:** Python 3.11 (only 3.12 was tested), very large diffs, recall on subtle bugs.
 - **Variance:** output varies between runs, so single runs are anecdotes. Clean controls flipped between runs in earlier repeats.

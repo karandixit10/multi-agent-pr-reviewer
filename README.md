@@ -67,6 +67,7 @@ Beyond the original local-diff reviewer:
 | Better reports | Verdict line, findings-at-a-glance table, per-file table, severity badges, token totals, saved to a git-ignored `reports/` folder. |
 | Cost controls | Prompt caching, smaller prompts (`--context-lines`, `--max-prompt-chars`), `--max-files`, and `--dry-run` with a size estimate. |
 | Evaluation | `pr-review-eval` scores recall and false positives on labeled sample changes. |
+| Local web UI | `pr-review-ui`: paste a public PR, choose reviewers, preview cost, watch agents live, and see findings, model and token usage. |
 | Claude Code skills | `review-pr`, `run-checks` and `run-eval` in `.claude/skills/`. |
 
 ## Stack
@@ -79,7 +80,7 @@ directly or through an Anthropic-compatible gateway such as Bifrost.
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e '.[dev]'
+python -m pip install -e '.[dev]'   # '.[ui]' alone adds just the web UI
 pytest
 ruff check src tests
 ```
@@ -185,6 +186,45 @@ has its own cache, because the system prompts differ.
 Cost scales with steps: a full run is four agents with up to 12, 12, 12, and 10
 model calls, and each call resends the conversation so far.
 
+## Web UI
+
+```sh
+pip install -e '.[ui]'
+pr-review-ui                      # then open http://127.0.0.1:8000
+pr-review-ui --port 9000 --reports-dir ./reports
+```
+
+A local page for reviewing a public GitHub PR without the command line. It reads
+`ANTHROPIC_API_KEY` from `.env` on the server; the browser never sees the key.
+
+1. Paste `owner/repo#123` or a PR URL, tick the reviewers, and pick the editor
+   (`agent`, or `rules` for no model call).
+2. **Preview** fetches the PR and lists the files and a token estimate, with no
+   model calls. **Run review** is enabled only after a preview with files.
+3. While it runs, each agent step streams into a log.
+4. The result shows the verdict, severity counts, each finding with evidence and
+   suggested fix, the model used, fresh and cached tokens, duration, a token table
+   per agent, and a link to the Markdown report. Past runs are listed and can be
+   re-opened; they are read back from `reports/` (a `.json` and `.md` per run).
+
+HTTP API behind the page:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/config` | model, reviewers, whether the key is set, whether a run is active |
+| `POST /api/preview` | `{pr, reviewers, editor}` -> files and token estimate (no model calls) |
+| `POST /api/runs` | same body; starts a review and returns `{run_id}` |
+| `GET /api/runs/{id}/events` | live steps as Server-Sent Events |
+| `GET /api/runs/{id}` | JSON result: verdict, findings, model, usage |
+| `GET /api/runs/{id}/report.md` | the Markdown report |
+| `GET /api/runs` | history |
+
+Limits: it binds to `127.0.0.1` and has no sign-in, so do not expose it to a
+network. Only `https://github.com` PR URLs and `owner/repo#N` are accepted, one
+review runs at a time (a second request gets 409), and a server restart loses a
+run in progress (finished runs reload). It shows tokens, not dollars. Tested in
+Chrome only (desktop and 375px wide), not Safari or a real touch device.
+
 ## Project structure
 
 ```text
@@ -240,6 +280,7 @@ been run against real PRs, but quality is only lightly measured:
   so a clean score does not show the reviewer never raises "add more tests" nits.
 - Output varies between runs (findings and step counts), so single runs are
   anecdotes.
+- The web UI was tested in Chrome only and has no sign-in; keep it on localhost.
 - Only public GitHub repositories are supported, and nothing is posted back to the
   PR. The suite has only been run on Python 3.12.
 
@@ -285,5 +326,6 @@ catches subtle ones. Add harder cases to `src/pr_reviewer/evals/cases.py`.
 - [x] Progress output, colored summary, and saved reports.
 - [x] Prompt caching and smaller prompts.
 - [x] Add multi-file evaluation cases where the bug is outside the changed lines.
+- [x] Local web UI and HTTP API.
 - [ ] Post findings back to a pull request (inline comments or a GitHub Action).
 - [ ] Support private repositories.
