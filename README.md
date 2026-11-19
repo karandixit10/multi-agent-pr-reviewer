@@ -198,7 +198,8 @@ A local page for reviewing a public GitHub PR without the command line. It reads
 `ANTHROPIC_API_KEY` from `.env` on the server; the browser never sees the key.
 
 1. Paste `owner/repo#123` or a PR URL, tick the reviewers, and pick the editor
-   (`agent`, or `rules` for no model call).
+   (`agent`, or `rules`: a fixed program merges the findings, so the editor step
+   makes no model call; the reviewers still do).
 2. **Preview** fetches the PR and lists the files and a token estimate, with no
    model calls. **Run review** is enabled only after a preview with files.
 3. While it runs, each agent step streams into a log.

@@ -233,3 +233,9 @@ def test_page_handles_validation_errors_and_narrow_screens():
     html = (web.STATIC / "index.html").read_text()
     assert "function detailText" in html and "Array.isArray(d)" in html
     assert html.count('class="scroll"') >= 2 and "overflow-x:auto" in html
+
+
+def test_rules_editor_label_does_not_claim_the_whole_run_is_free():
+    html = (web.STATIC / "index.html").read_text()
+    assert "editor makes no model call; reviewers still do" in html
+    assert "rules (no model call)" not in html
