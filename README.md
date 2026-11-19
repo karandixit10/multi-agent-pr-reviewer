@@ -67,7 +67,7 @@ Beyond the original local-diff reviewer:
 | Better reports | Verdict line, findings-at-a-glance table, per-file table, severity badges, token totals, saved to a git-ignored `reports/` folder. |
 | Cost controls | Prompt caching, smaller prompts (`--context-lines`, `--max-prompt-chars`), `--max-files`, and `--dry-run` with a size estimate. |
 | Evaluation | `pr-review-eval` scores recall and false positives on labeled sample changes. |
-| Local web UI | `pr-review-ui`: paste a public PR, choose reviewers, preview cost, watch agents live, and see findings, model and token usage. |
+| Local web UI | `pr-review-ui`: review a public PR or a local repo, preview cost, watch agents live (cancel, reconnect), see findings with code, model and token usage, triage findings and compare runs. |
 | Claude Code skills | `review-pr`, `run-checks` and `run-eval` in `.claude/skills/`. |
 
 ## Stack
@@ -194,36 +194,56 @@ pr-review-ui                      # then open http://127.0.0.1:8000
 pr-review-ui --port 9000 --reports-dir ./reports
 ```
 
-A local page for reviewing a public GitHub PR without the command line. It reads
+A local page for reviewing a public GitHub PR, or a repository on this machine, without the command line. It reads
 `ANTHROPIC_API_KEY` from `.env` on the server; the browser never sees the key.
 
-1. Paste `owner/repo#123` or a PR URL, tick the reviewers, and pick the editor
+1. Choose what to review: a public PR (paste `owner/repo#123` or a PR URL), or a
+   local repository (enter its path, pick a branch, staged or uncommitted changes,
+   and optionally a base). The local repository is only read. Then tick the
+   reviewers and pick the editor
    (`agent`, or `rules`: a fixed program merges the findings, so the editor step
    makes no model call; the reviewers still do).
 2. **Preview** fetches the PR and lists the files and a token estimate, with no
    model calls. **Run review** is enabled only after a preview with files.
-3. While it runs, each agent step streams into a log.
-4. The result shows the verdict, severity counts, each finding with evidence and
-   suggested fix, the model used, fresh and cached tokens, duration, a token table
-   per agent, and a link to the Markdown report. Past runs are listed and can be
-   re-opened; they are read back from `reports/` (a `.json` and `.md` per run).
+3. While it runs, each agent step streams into a log. **Cancel** stops the agents
+   and saves nothing. If you refresh the page mid-run it reconnects: the log
+   replays and Cancel comes back.
+4. The result shows the verdict, severity counts, each finding with the code around
+   the cited line (highlighted), evidence and suggested fix, the model used, fresh
+   and cached tokens, duration, a token table per agent, and a link to the Markdown
+   report. Past runs are listed and can be re-opened; they are read back from
+   `reports/` (a `.json` and `.md` per run).
+5. **Triage:** mark each finding Real, False positive or Ignore. Verdicts are saved
+   with the run, and the page shows your precision (real out of real plus false
+   positive).
+6. **Compare:** tick two runs of the same PR to see which findings are in both, only
+   in the older run, or only in the newer one. Findings match on file and a line
+   within 3, so a reworded title still matches.
 
 HTTP API behind the page:
 
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/config` | model, reviewers, whether the key is set, whether a run is active |
-| `POST /api/preview` | `{pr, reviewers, editor}` -> files and token estimate (no model calls) |
+| `POST /api/preview` | `{source, pr, base, reviewers, editor}` -> files and token estimate (no model calls). `source` is `pr` (default), `branch`, `staged` or `uncommitted`; for the last three `pr` is a local repo path |
 | `POST /api/runs` | same body; starts a review and returns `{run_id}` |
+| `POST /api/runs/{id}/cancel` | stop a running review |
 | `GET /api/runs/{id}/events` | live steps as Server-Sent Events |
 | `GET /api/runs/{id}` | JSON result: verdict, findings, model, usage |
 | `GET /api/runs/{id}/report.md` | the Markdown report |
+| `PUT /api/runs/{id}/triage` | `{index, verdict}` with `real`, `false_positive`, `ignore` or `null` to clear |
+| `GET /api/triage` | counts of your verdicts and precision |
+| `GET /api/compare?a=&b=` | findings in both, only in `a`, only in `b` (same PR only) |
 | `GET /api/runs` | history |
 
 Limits: it binds to `127.0.0.1` and has no sign-in, so do not expose it to a
-network. Only `https://github.com` PR URLs and `owner/repo#N` are accepted, one
+network. The local-repo option can read any git repository on this machine, which
+is another reason to keep it off a network. Only `https://github.com` PR URLs and
+`owner/repo#N` are accepted for PRs, one
 review runs at a time (a second request gets 409), and a server restart loses a
-run in progress (finished runs reload). It shows tokens, not dollars. Tested in
+run in progress (finished runs reload). Runs saved before code snippets were added
+show no code. Compare matches by file and line only; it does not judge whether two
+findings describe the same problem. It shows tokens, not dollars. Tested in
 Chrome only (desktop and 375px wide), not Safari or a real touch device.
 
 ## Project structure

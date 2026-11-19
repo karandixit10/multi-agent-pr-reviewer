@@ -50,10 +50,22 @@
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:12px 0; }
   .stat { border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
   .stat b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
-  #log { max-height:260px; overflow:auto; font-family:ui-monospace,Menlo,monospace; font-size:12.5px;
+  #log { max-height:260px; overflow:auto; font-family:ui-monospace,Menlo,monospace; font-size:12.5px; white-space:pre-wrap;
          background:var(--card); border:1px solid var(--line); border-radius:6px; padding:10px; }
-  .hidden { display:none; }
+  .hidden { display:none !important; }
+  .triage { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; align-items:center; }
+  .triage button { padding:3px 10px; font-size:13px; }
+  .triage button.on { background:var(--low); border-color:var(--low); color:#fff; }
+  .triage button.on.false_positive { background:var(--crit); border-color:var(--crit); }
+  .triage button.on.real { background:var(--ok); border-color:var(--ok); }
   a { color:var(--low); }
+  .code { margin:8px 0; font:12.5px/1.5 ui-monospace,Menlo,monospace; border:1px solid var(--line);
+          border-radius:6px; overflow-x:auto; background:var(--card); }
+  .code div { display:flex; white-space:pre; padding:0 8px; }
+  .code .ln { color:var(--muted); min-width:3.2em; text-align:right; padding-right:10px; user-select:none; }
+  .code .hit { background:color-mix(in srgb, var(--med) 25%, transparent); }
+  #compareBar { margin:8px 0; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .only-a { color:var(--crit); } .only-b { color:var(--ok); }
 </style>
 </head>
 <body>
@@ -63,8 +75,20 @@
      <span id="cfg"></span></p>
 
   <div class="card">
-    <label for="pr">Pull request</label>
+    <div class="row" id="source">
+      <span class="muted">Review:</span>
+      <label><input type="radio" name="source" value="pr" checked> a public PR</label>
+      <label><input type="radio" name="source" value="branch"> a local branch</label>
+      <label><input type="radio" name="source" value="staged"> staged changes</label>
+      <label><input type="radio" name="source" value="uncommitted"> uncommitted changes</label>
+    </div>
+    <label for="pr" id="prLabel">Pull request</label>
     <input id="pr" type="text" placeholder="owner/repo#123  or  https://github.com/owner/repo/pull/123" autocomplete="off">
+    <div id="baseRow" class="hidden" style="margin-top:10px">
+      <label for="base">Base to compare with <span class="muted">(optional; detected if empty)</span></label>
+      <input id="base" type="text" placeholder="origin/main" autocomplete="off">
+    </div>
+    <p id="localNote" class="muted hidden">Reads the repository on this machine; nothing is changed in it.</p>
     <div class="row" id="reviewers">
       <span class="muted">Reviewers:</span>
       <label><input type="checkbox" value="security" checked> security</label>
@@ -76,6 +100,7 @@
     </div>
     <button id="previewBtn">Preview (no tokens used)</button>
     <button id="runBtn" class="primary" disabled>Run review</button>
+    <button id="cancelBtn" class="hidden">Cancel</button>
     <span id="msg" class="muted"></span>
   </div>
 
@@ -92,20 +117,38 @@
   <div id="result" class="hidden"></div>
 
   <h2>Past runs</h2>
+  <p class="muted" id="triageSummary"></p>
   <div class="card"><div class="scroll"><table id="history"><thead><tr>
-    <th>PR</th><th>Verdict</th><th class="n">Findings</th><th class="n">Tokens</th><th>Model</th><th>When</th>
+    <th><span class="muted">Compare</span></th><th>PR</th><th>Verdict</th><th class="n">Findings</th><th class="n">Tokens</th><th>Model</th><th>When</th>
   </tr></thead><tbody></tbody></table></div>
-  <p class="muted" id="noHistory">No runs yet.</p></div>
+  <p class="muted" id="noHistory">No runs yet.</p>
+  <div id="compareBar"><button id="compareBtn" disabled>Compare two selected runs</button>
+    <span class="muted" id="compareHint">Tick two runs of the same PR.</span></div></div>
+  <div id="compare" class="hidden"></div>
 </main>
 
 <script>
 const $ = (id) => document.getElementById(id);
+let currentRun = null;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
   ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n) => Number(n || 0).toLocaleString();
 
+const source = () => document.querySelector('input[name=source]:checked').value;
+function syncSource() {
+  const s = source(), local = s !== 'pr';
+  $('prLabel').textContent = local ? 'Path of a local git repository' : 'Pull request';
+  $('pr').placeholder = local ? '/path/to/repo' : 'owner/repo#123  or  https://github.com/owner/repo/pull/123';
+  $('baseRow').classList.toggle('hidden', !local);
+  $('localNote').classList.toggle('hidden', !local);
+  $('runBtn').disabled = true;
+}
+$('source').onchange = syncSource;
+
 function body() {
   return {
+    source: source(),
+    base: $('base').value.trim(),
     pr: $('pr').value.trim(),
     reviewers: [...document.querySelectorAll('#reviewers input[type=checkbox]:checked')].map((e) => e.value),
     editor: document.querySelector('input[name=editor]:checked').value,
@@ -134,6 +177,7 @@ async function loadConfig() {
   try {
     const c = await api('/api/config');
     $('cfg').textContent = `Model: ${c.model}` + (c.has_api_key ? '' : ' · ANTHROPIC_API_KEY not set on the server');
+    if (c.active_run && !currentRun) resume(c.active_run);
   } catch (e) { $('cfg').textContent = ''; }
 }
 
@@ -158,6 +202,13 @@ $('previewBtn').onclick = async () => {
   } catch (e) { setMsg(e.message, true); }
 };
 
+$('cancelBtn').onclick = async () => {
+  if (!currentRun) return;
+  $('cancelBtn').disabled = true;
+  try { await api(`/api/runs/${encodeURIComponent(currentRun)}/cancel`, {method:'POST'}); }
+  catch (e) { setMsg(e.message, true); }
+};
+
 $('runBtn').onclick = async () => {
   $('runBtn').disabled = true; $('previewBtn').disabled = true;
   $('result').classList.add('hidden'); $('log').textContent = '';
@@ -165,9 +216,18 @@ $('runBtn').onclick = async () => {
   try {
     const {run_id} = await post('/api/runs', body());
     setMsg(''); $('live').classList.remove('hidden');
+    currentRun = run_id; $('cancelBtn').disabled = false; $('cancelBtn').classList.remove('hidden');
     follow(run_id);
   } catch (e) { setMsg(e.message, true); $('previewBtn').disabled = false; $('runBtn').disabled = false; }
 };
+
+function resume(run) {
+  // A review is already running (for example after a page refresh): replay its log and keep following.
+  $('runBtn').disabled = true; $('previewBtn').disabled = true; $('log').textContent = '';
+  $('live').classList.remove('hidden'); setMsg(`Reconnected to the running review of ${run.pr}.`);
+  currentRun = run.id; $('cancelBtn').disabled = false; $('cancelBtn').classList.remove('hidden');
+  follow(run.id);
+}
 
 function follow(runId) {
   const log = (t) => { $('log').append(document.createTextNode(t + '\n')); $('log').scrollTop = 1e9; };
@@ -175,6 +235,7 @@ function follow(runId) {
   let finished = false;
   const finish = async () => {
     if (finished) return; finished = true; es.close();
+    currentRun = null; $('cancelBtn').classList.add('hidden');
     $('previewBtn').disabled = false; $('runBtn').disabled = false;
     try { show(await api(`/api/runs/${encodeURIComponent(runId)}`)); } catch (e) { setMsg(e.message, true); }
     loadHistory();
@@ -184,13 +245,23 @@ function follow(runId) {
     if (e.type === 'step') log(`${e.agent.padEnd(11)} ${({tool:'→',submit:'✓',thinking:'…'})[e.kind] || '·'} ${e.detail}`);
     else if (e.type === 'agent_done') log(`${e.agent} ${e.ok ? 'finished' : 'FAILED'}`);
     else if (e.type === 'status') log(e.message);
+    else if (e.type === 'cancelled') { log('Cancelled.'); finish(); }
     else if (e.type === 'error') { log('ERROR: ' + e.message); finish(); }
     else if (e.type === 'done') finish();
   };
   es.onerror = () => { if (!finished) setTimeout(finish, 500); };
 }
 
+function snippet(sn) {
+  if (!sn || !Array.isArray(sn.lines)) return '';
+  return '<div class="code" role="region" aria-label="Code around the finding">' + sn.lines.map((t, k) => {
+    const n = sn.start + k;
+    return `<div class="${n === sn.line ? 'hit' : ''}"><span class="ln">${n}</span><span>${esc(t)}</span></div>`;
+  }).join('') + '</div>';
+}
+
 function show(d) {
+  if (d.status === 'cancelled') { $('result').innerHTML = `<h2>Result</h2><p class="muted">Review cancelled. Nothing was saved.</p>`; $('result').classList.remove('hidden'); return; }
   if (d.status === 'error') { $('result').innerHTML = `<h2>Result</h2><p class="err">${esc(d.error)}</p>`; $('result').classList.remove('hidden'); return; }
   const u = d.usage.total;
   const agents = Object.entries(d.usage.agents).map(([n, a]) =>
@@ -199,8 +270,12 @@ function show(d) {
   const findings = d.findings.map((c, i) => { const f = c.finding; return `
     <div class="finding"><h3>${i + 1}. <span class="pill ${esc(f.severity)}">${esc(f.severity)}</span> ${esc(f.title)}</h3>
       <div class="muted"><code>${esc(f.file)}:${f.line}</code> · found by ${c.reviewers.map(esc).join(', ')}</div>
+      ${snippet((d.snippets || [])[i])}
       <p>${esc(f.explanation)}</p><b>Evidence</b><pre>${esc(f.evidence)}</pre>
-      <b>Suggested fix</b><p>${esc(f.suggested_fix)}</p></div>`; }).join('');
+      <b>Suggested fix</b><p>${esc(f.suggested_fix)}</p>
+      <div class="triage" data-run="${esc(d.id)}" data-i="${i}"><span class="muted">Is this right?</span>
+        ${[['real','Real'],['false_positive','False positive'],['ignore','Ignore']].map(([v, t]) =>
+          `<button data-v="${v}" class="${v}${(d.triage || {})[i] === v ? ' on' : ''}">${t}</button>`).join('')}</div></div>`; }).join('');
   const notes = [
     ...d.incomplete_reasons.map((r) => `<li>${esc(r)}</li>`),
     ...d.withheld.map((f) => `<li>${esc(f)} withheld (looks like a secrets file)</li>`),
@@ -232,17 +307,65 @@ async function loadHistory() {
     const rows = await api('/api/runs');
     $('noHistory').classList.toggle('hidden', rows.length > 0);
     $('history').querySelector('tbody').innerHTML = rows.map((r) => `<tr>
+      <td><input type="checkbox" class="pick" data-id="${esc(r.id)}" data-pr="${esc(r.pr)}" aria-label="Select ${esc(r.pr)} to compare"></td>
       <td><a href="#" data-id="${esc(r.id)}">${esc(r.pr)}</a></td><td>${esc(r.verdict)}</td>
       <td class="n">${r.findings}</td><td class="n">${fmt(r.fresh_tokens)}</td><td>${esc(r.model)}</td><td>${esc(r.started_at)}</td></tr>`).join('');
   } catch (e) { /* history is optional */ }
 }
+$('result').onclick = async (ev) => {
+  const b = ev.target.closest('.triage button'); if (!b) return;
+  const box = b.parentElement, was = b.classList.contains('on');
+  try {
+    const r = await api(`/api/runs/${encodeURIComponent(box.dataset.run)}/triage`, {method:'PUT',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({index: Number(box.dataset.i), verdict: was ? null : b.dataset.v})});
+    const cur = r.triage[box.dataset.i];
+    box.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === cur));
+    loadTriage();
+  } catch (e) { setMsg(e.message, true); }
+};
+async function loadTriage() {
+  try {
+    const t = await api('/api/triage'), judged = t.real + t.false_positive;
+    $('triageSummary').textContent = judged
+      ? `Your verdicts so far: ${t.real} real, ${t.false_positive} false positive, ${t.ignore} ignored. Precision ${Math.round(100 * t.precision)}% of ${judged} judged.`
+      : 'No findings judged yet. Mark findings Real or False positive to measure precision.';
+  } catch (e) { /* optional */ }
+}
+$('history').onchange = () => {
+  const picked = [...document.querySelectorAll('.pick:checked')], n = picked.length;
+  // Only runs of the same PR can be compared: once one is ticked, other PRs are disabled.
+  const pr = n ? picked[0].dataset.pr : null;
+  document.querySelectorAll('.pick').forEach((e) => {
+    e.disabled = pr !== null && e.dataset.pr !== pr;
+    e.title = e.disabled ? 'Only runs of the same PR can be compared' : '';
+  });
+  $('compareBtn').disabled = n !== 2;
+  $('compareHint').textContent = n === 2 ? '' : n === 1 ? 'Now tick another run of the same PR.' : 'Tick two runs of the same PR.';
+};
+$('compareBtn').onclick = async () => {
+  // History is newest first, so reverse: A is the older run, B the newer.
+  const [a, b] = [...document.querySelectorAll('.pick:checked')].map((e) => e.dataset.id).reverse();
+  try {
+    const c = await api(`/api/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+    const row = (x) => `<code>${esc(x.file)}:${x.line}</code> <span class="pill ${esc(x.severity)}">${esc(x.severity)}</span> ${esc(x.title)}`;
+    const head = (r) => `${esc(r.pr)} · ${esc(r.started_at)} · ${esc(r.verdict)}`;
+    $('compare').innerHTML = `<h2>Compare runs</h2><div class="card">
+      <p><b>A</b> ${head(c.a)}<br><b>B</b> ${head(c.b)}</p>
+      <p class="muted">Findings are matched by file and a line within 3 of each other. Titles are reworded between runs, so they are not compared.</p>
+      <h3>In both (${c.both.length})</h3><ul>${c.both.map((m) => `<li>${row(m.b)}${m.severity_changed ? ` <span class="muted">(A said ${esc(m.a.severity)})</span>` : ''}</li>`).join('') || '<li class="muted">none</li>'}</ul>
+      <h3 class="only-a">Only in A (${c.only_a.length})</h3><ul>${c.only_a.map((x) => `<li>${row(x)}</li>`).join('') || '<li class="muted">none</li>'}</ul>
+      <h3 class="only-b">Only in B (${c.only_b.length})</h3><ul>${c.only_b.map((x) => `<li>${row(x)}</li>`).join('') || '<li class="muted">none</li>'}</ul></div>`;
+    $('compare').classList.remove('hidden'); window.scrollTo(0, $('compare').offsetTop);
+  } catch (e) { setMsg(e.message, true); }
+};
 $('history').onclick = async (ev) => {
   const a = ev.target.closest('a[data-id]'); if (!a) return; ev.preventDefault();
   try { show(await api(`/api/runs/${encodeURIComponent(a.dataset.id)}`)); window.scrollTo(0, $('result').offsetTop); }
   catch (e) { setMsg(e.message, true); }
 };
 
-loadConfig(); loadHistory();
+loadConfig(); loadHistory(); loadTriage();
 </script>
 </body>
 </html>

@@ -11,18 +11,20 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from pr_reviewer.agents.llm import DEFAULT_MODEL, MODEL_ENV_VAR, LLMClient
+from pr_reviewer.agents.tools import RepoTools
 from pr_reviewer.change.git_diff import GitError
 from pr_reviewer.frontends import service
 from pr_reviewer.models import REVIEWER_NAMES
@@ -33,8 +35,14 @@ _RUN_ID = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 ClientFactory = Callable[[], LLMClient]
 
 
+TRIAGE_VERDICTS = ("real", "false_positive", "ignore")
+
+
 class ReviewRequest(BaseModel):
-    pr: str = Field(min_length=1, max_length=300)
+    # source "pr": ``pr`` is a public PR ref. Otherwise ``pr`` is a local repo path.
+    source: Literal["pr", "branch", "staged", "uncommitted"] = "pr"
+    pr: str = Field(default="", max_length=500)
+    base: str = Field(default="", max_length=200)
     reviewers: list[str] = Field(default_factory=lambda: list(REVIEWER_NAMES))
     editor: str = "agent"
     max_files: int = Field(default=service.DEFAULT_MAX_FILES, ge=1, le=300)
@@ -44,13 +52,26 @@ class ReviewRequest(BaseModel):
 class Run:
     id: str
     pr: str
-    status: str = "running"  # running | done | error
+    status: str = "running"  # running | done | error | cancelled
+    task: Any = None
     events: list[dict[str, Any]] = field(default_factory=list)
     result: dict[str, Any] | None = None
     error: str | None = None
 
 
+class TriageRequest(BaseModel):
+    index: int = Field(ge=0)
+    verdict: Literal["real", "false_positive", "ignore"] | None
+
+
 def _validate(req: ReviewRequest) -> list[str]:
+    if not req.pr.strip():
+        raise HTTPException(
+            422,
+            "Please enter a pull request."
+            if req.source == "pr"
+            else "Please enter the path of a local git repository.",
+        )
     reviewers = list(dict.fromkeys(req.reviewers))
     if not reviewers or any(r not in REVIEWER_NAMES for r in reviewers):
         raise HTTPException(422, f"reviewers must be a non-empty subset of {REVIEWER_NAMES}")
@@ -77,16 +98,25 @@ def create_app(
     reports_dir: Path | str = "reports",
     client_factory: ClientFactory = default_client,
     loader: Callable[..., Any] = service.load_pull_request,
+    local_loader: Callable[..., Any] = service.load_local,
 ) -> FastAPI:
     reports = Path(reports_dir)
     app = FastAPI(title="PR reviewer", docs_url=None, redoc_url=None)
     runs: dict[str, Run] = {}
     state: dict[str, Any] = {"active": None}
+    triage_lock = threading.Lock()
 
     def fetch(req: ReviewRequest):
         scratch = Path(tempfile.mkdtemp(prefix="pr-review-ui-"))
         try:
-            label, repo, context = loader(req.pr, scratch, req.max_files)
+            if req.source == "pr":
+                label, repo, context = loader(req.pr, scratch, req.max_files)
+            else:
+                # A local repo is only read. ``scratch`` stays empty and is the
+                # only thing that is ever deleted.
+                label, repo, context = local_loader(
+                    req.pr, req.source, req.base, req.max_files
+                )
         except Exception:
             shutil.rmtree(scratch, ignore_errors=True)
             raise
@@ -108,6 +138,11 @@ def create_app(
             "reviewers": list(REVIEWER_NAMES),
             "has_api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
             "busy": state["active"] is not None,
+            "active_run": (
+                {"id": state["active"].id, "pr": state["active"].pr}
+                if state["active"] is not None and state["active"].id != "pending"
+                else None
+            ),
         }
 
     @app.post("/api/preview")
@@ -176,6 +211,9 @@ def create_app(
                     started=started,
                     duration_s=time.monotonic() - began,
                 )
+                run.result["snippets"] = service.snippets(
+                    report, RepoTools(repo, context).try_read_source
+                )
                 reports.mkdir(parents=True, exist_ok=True)
                 (reports / f"{run.id}.md").write_text(markdown, encoding="utf-8")
                 (reports / f"{run.id}.json").write_text(
@@ -183,6 +221,10 @@ def create_app(
                 )
                 run.status = "done"
                 emit("done")
+            except asyncio.CancelledError:
+                run.status = "cancelled"
+                emit("cancelled", message="cancelled by user")
+                raise
             except Exception as exc:  # noqa: BLE001 - shown to the user, not swallowed
                 run.status = "error"
                 run.error = f"{type(exc).__name__}: {exc}"
@@ -191,8 +233,19 @@ def create_app(
                 shutil.rmtree(scratch, ignore_errors=True)
                 state["active"] = None
 
-        app.state.task = asyncio.create_task(work())
+        run.task = asyncio.create_task(work())
         return {"run_id": run.id}
+
+    @app.post("/api/runs/{run_id}/cancel")
+    async def cancel(run_id: str) -> dict[str, str]:
+        run = runs.get(run_id)
+        if run is None:
+            raise HTTPException(404, "unknown run")
+        if run.status != "running" or run.task is None:
+            raise HTTPException(409, "run is not running")
+        run.task.cancel()
+        await asyncio.gather(run.task, return_exceptions=True)
+        return {"status": run.status}
 
     def load_saved(run_id: str) -> dict[str, Any]:
         if not _RUN_ID.match(run_id):
@@ -226,10 +279,64 @@ def create_app(
         if run is not None:
             if run.status == "running":
                 return {"id": run.id, "pr": run.pr, "status": "running"}
-            if run.status == "error":
-                return {"id": run.id, "pr": run.pr, "status": "error", "error": run.error}
+            if run.status in ("error", "cancelled"):
+                return {
+                    "id": run.id,
+                    "pr": run.pr,
+                    "status": run.status,
+                    "error": run.error or "cancelled by user",
+                }
             return {"status": "done", **(run.result or {})}
         return {"status": "done", **load_saved(run_id)}
+
+    @app.put("/api/runs/{run_id}/triage")
+    def set_triage(run_id: str, req: TriageRequest) -> dict[str, Any]:
+        with triage_lock:
+            data = load_saved(run_id)
+            if req.index >= len(data.get("findings", [])):
+                raise HTTPException(422, "no such finding")
+            marks = data.setdefault("triage", {})
+            if req.verdict is None:
+                marks.pop(str(req.index), None)
+            else:
+                marks[str(req.index)] = req.verdict
+            path = reports / f"{run_id}.json"
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
+            live = runs.get(run_id)
+            if live is not None and live.result is not None:
+                live.result["triage"] = marks
+        return {"triage": marks}
+
+    @app.get("/api/compare")
+    def compare(a: str, b: str) -> dict[str, Any]:
+        left, right = load_saved(a), load_saved(b)
+        if left.get("pr") != right.get("pr"):
+            raise HTTPException(400, "only runs of the same PR can be compared")
+        return service.compare_runs(left, right)
+
+    @app.get("/api/triage")
+    def triage_summary() -> dict[str, Any]:
+        counts = {v: 0 for v in TRIAGE_VERDICTS}
+        total = 0
+        for path in reports.glob("*.json"):
+            try:
+                d = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(d, dict) or "usage" not in d:
+                continue
+            total += len(d.get("findings", []))
+            for v in (d.get("triage") or {}).values():
+                if v in counts:
+                    counts[v] += 1
+        judged = counts["real"] + counts["false_positive"]
+        return {
+            **counts,
+            "findings": total,
+            "precision": round(counts["real"] / judged, 3) if judged else None,
+        }
 
     @app.get("/api/runs/{run_id}/report.md")
     def report_md(run_id: str) -> PlainTextResponse:

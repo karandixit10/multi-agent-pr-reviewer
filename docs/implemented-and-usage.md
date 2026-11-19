@@ -89,14 +89,19 @@ pr-review-ui --port 9000 --reports-dir ./reports
 | Feature | How |
 | --- | --- |
 | Review a public PR | paste `owner/repo#123` or a PR URL, pick reviewers and editor |
+| Review local changes | choose a local branch, staged or uncommitted changes, enter the repo path and an optional base (the repo is only read) |
 | Estimate cost with no model calls | **Preview** button (`POST /api/preview`) |
 | Start a review | **Run review** (`POST /api/runs`), enabled after a preview |
 | Watch agents live | log on the page (`GET /api/runs/{id}/events`, Server-Sent Events) |
-| See the result | verdict, findings, model, tokens per agent (including cache reads), duration |
+| Stop a review | **Cancel** (`POST /api/runs/{id}/cancel`); nothing is saved |
+| Refresh mid-run | the page reconnects: the log replays and Cancel returns |
+| See the result | verdict, findings with the code around each cited line, model, tokens per agent (including cache reads), duration |
+| Judge findings | **Real / False positive / Ignore** per finding (`PUT /api/runs/{id}/triage`); the page shows your precision (`GET /api/triage`) |
+| Compare runs | tick two runs of the same PR (`GET /api/compare?a=&b=`): in both, only older, only newer |
 | Past runs | listed on the page (`GET /api/runs`), read back from `reports/` |
 | Markdown report | link on the page (`GET /api/runs/{id}/report.md`) |
 
-It binds to `127.0.0.1` with no sign-in, accepts only public GitHub PRs, and runs one review at a time. Install the extra with `pip install -e '.[ui]'`.
+It binds to `127.0.0.1` with no sign-in, accepts only public GitHub PRs (or a local repo path you type), and runs one review at a time. The local option can read any git repository on this machine. Install the extra with `pip install -e '.[ui]'`.
 
 ## Evaluation
 
@@ -134,12 +139,12 @@ Tests use a scripted `FakeLLMClient` and never call the real API.
 
 - **Review core:** three concurrent reviewer agents with read-only tools, plus an editor agent with a rule-based fallback. Findings are grounded: the file must be in the diff, the line within 3 of a hunk, and the evidence quoted from the source. Security and correctness reviewers cannot cite unchanged files. The tests reviewer may cite an existing test file.
 - **Input modes:** local branch, `--staged`, `--uncommitted`, and any public GitHub PR.
-- **Web UI:** `pr-review-ui` with preview, live progress, findings, model and token usage, and run history, backed by a small HTTP API.
+- **Web UI:** `pr-review-ui` with preview, local-repo review, live progress with cancel and reconnect, findings with code, model and token usage, triage with a precision figure, run comparison, and run history, backed by a small HTTP API.
 - **Safety:** prompt-injection boundary tags, a secrets deny-list, a restricted `.env` loader, and reviewed code is never executed.
 - **Cost control:** prompt caching, hunk excerpts, a total prompt budget, step limits, `--dry-run`. On `pallets/click#3827` (one run each) fresh tokens fell from 504k to 185k.
 - **Output:** Markdown report, coloured terminal summary, live `-v` view, exit codes.
 - **Evaluation:** 14 labeled cases. In the latest full run (one run, 212,545 tokens) 11/11 seeded bugs were found and 3/3 clean controls were clean.
-- **Quality checks:** 235 tests pass and lint is clean.
+- **Quality checks:** 253 tests pass and lint is clean.
 
 ## Not implemented or not verified
 

@@ -20,7 +20,12 @@ from pr_reviewer.agents.reviewers import (
     run_reviewers,
 )
 from pr_reviewer.agents.tools import RepoTools
-from pr_reviewer.change.git_diff import load_review_context
+from pr_reviewer.change.git_diff import (
+    GitError,
+    detect_base_branch,
+    load_review_context,
+    run_git,
+)
 from pr_reviewer.change.pr_source import fetch_pull_request, parse_pr_ref
 from pr_reviewer.models import REVIEWER_NAMES, SEVERITY_ORDER, Report, ReviewContext
 from pr_reviewer.output.report import verdict, verdict_level
@@ -50,6 +55,41 @@ def load_pull_request(
             f"{len(context.files)} changed files exceeds the limit of {max_files}"
         )
     return str(ref), scratch, context
+
+
+LOCAL_MODES = ("branch", "staged", "uncommitted")
+
+
+def load_local(
+    path: str,
+    mode: str,
+    base: str = "",
+    max_files: int = DEFAULT_MAX_FILES,
+) -> tuple[str, Path, ReviewContext]:
+    """Read a change from a local git repo: a branch, staged or uncommitted changes.
+
+    Returns (label, repo path, context). The repo is only read; ``uncommitted``
+    writes unreachable tree objects to its object database, as the CLI does.
+    """
+    if mode not in LOCAL_MODES:
+        raise ServiceError(f"mode must be one of {LOCAL_MODES}")
+    repo = Path(path).expanduser()
+    if not path.strip() or not repo.is_dir():
+        raise ServiceError(f"not a directory: {path!r}")
+    try:
+        top = run_git(repo, "rev-parse", "--show-toplevel").decode().strip()
+        repo = Path(top)
+        resolved_base = base.strip() or detect_base_branch(repo)
+        snapshot = {"staged": "staged", "uncommitted": "worktree"}.get(mode)
+        context = load_review_context(repo, resolved_base, "HEAD", snapshot=snapshot)  # type: ignore[arg-type]
+    except GitError as exc:
+        raise ServiceError(str(exc)) from exc
+    if len(context.files) > max_files:
+        raise ServiceError(
+            f"{len(context.files)} changed files exceeds the limit of {max_files}"
+        )
+    suffix = {"branch": "HEAD", "staged": "staged", "uncommitted": "uncommitted"}[mode]
+    return f"{repo.name} ({suffix})", repo, context
 
 
 def estimate(
@@ -126,6 +166,63 @@ def empty_report(context: ReviewContext) -> Report:
         withheld=context.withheld,
         skipped=context.skipped,
     )
+
+
+SNIPPET_RADIUS = 4
+SAME_FINDING_LINES = 3  # same file and within this many lines = same finding
+
+
+def snippets(report: Report, read_source: Callable[[str], str | None]) -> list[dict | None]:
+    """The code around each finding, saved so it can be shown after the clone is gone."""
+    out: list[dict | None] = []
+    for item in report.findings:
+        text = read_source(item.finding.file)
+        if text is None:
+            out.append(None)
+            continue
+        lines = text.splitlines()
+        first = max(1, item.finding.line - SNIPPET_RADIUS)
+        last = min(len(lines), item.finding.line + SNIPPET_RADIUS)
+        out.append(
+            {"start": first, "line": item.finding.line, "lines": lines[first - 1 : last]}
+        )
+    return out
+
+
+def compare_runs(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """Match findings of two saved runs: same file and a nearby line."""
+
+    def brief(run: dict[str, Any], i: int) -> dict[str, Any]:
+        f = run["findings"][i]["finding"]
+        return {
+            "index": i,
+            "file": f["file"],
+            "line": f["line"],
+            "severity": f["severity"],
+            "title": f["title"],
+        }
+
+    left = [brief(a, i) for i in range(len(a.get("findings", [])))]
+    right = [brief(b, i) for i in range(len(b.get("findings", [])))]
+    matched, used = [], set()
+    for x in left:
+        for j, y in enumerate(right):
+            if (
+                j not in used
+                and x["file"] == y["file"]
+                and abs(x["line"] - y["line"]) <= SAME_FINDING_LINES
+            ):
+                used.add(j)
+                matched.append({"a": x, "b": y, "severity_changed": x["severity"] != y["severity"]})
+                break
+    matched_left = {m["a"]["index"] for m in matched}
+    return {
+        "a": {k: a.get(k) for k in ("id", "pr", "model", "started_at", "verdict")},
+        "b": {k: b.get(k) for k in ("id", "pr", "model", "started_at", "verdict")},
+        "both": matched,
+        "only_a": [x for x in left if x["index"] not in matched_left],
+        "only_b": [y for j, y in enumerate(right) if j not in used],
+    }
 
 
 def usage_summary(report: Report) -> dict[str, Any]:

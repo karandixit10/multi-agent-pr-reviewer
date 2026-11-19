@@ -239,3 +239,280 @@ def test_rules_editor_label_does_not_claim_the_whole_run_is_free():
     html = (web.STATIC / "index.html").read_text()
     assert "editor makes no model call; reviewers still do" in html
     assert "rules (no model call)" not in html
+
+
+# ---- local changes -------------------------------------------------------
+
+
+async def test_local_branch_preview_and_run(git_repo, tmp_path):
+    app = web.create_app(
+        reports_dir=tmp_path / "reports", client_factory=scripted_client
+    )
+    async with http(app) as c:
+        p = await c.post(
+            "/api/preview", json={"source": "branch", "pr": str(git_repo), "base": "main"}
+        )
+        assert p.status_code == 200, p.text
+        assert "app.py" in p.json()["files"]
+        start = await c.post(
+            "/api/runs", json={"source": "branch", "pr": str(git_repo), "base": "main"}
+        )
+        data = await wait_done(c, start.json()["run_id"])
+    assert data["status"] == "done" and data["pr"].endswith("(HEAD)")
+    assert (git_repo / "app.py").exists()  # the repo is only read
+
+
+async def test_local_staged_and_uncommitted_modes(git_repo, tmp_path):
+    from conftest import git
+
+    (git_repo / "staged.py").write_text("A = 1\n")
+    git(git_repo, "add", "staged.py")
+    (git_repo / "loose.py").write_text("B = 2\n")
+    app = web.create_app(reports_dir=tmp_path / "reports", client_factory=scripted_client)
+    async with http(app) as c:
+        staged = (
+            await c.post(
+                "/api/preview",
+                json={"source": "staged", "pr": str(git_repo), "base": "main"},
+            )
+        ).json()
+        loose = (
+            await c.post(
+                "/api/preview",
+                json={"source": "uncommitted", "pr": str(git_repo), "base": "main"},
+            )
+        ).json()
+    assert "staged.py" in staged["files"] and "loose.py" not in staged["files"]
+    assert {"staged.py", "loose.py"} <= set(loose["files"])
+    assert (git_repo / "loose.py").read_text() == "B = 2\n"
+
+
+async def test_local_source_errors_are_clear(tmp_path, app):
+    plain = tmp_path / "not-a-repo"
+    plain.mkdir()
+    async with http(app) as c:
+        empty = await c.post("/api/preview", json={"source": "branch", "pr": ""})
+        assert empty.status_code == 422 and "path" in empty.json()["detail"]
+        missing = await c.post(
+            "/api/preview", json={"source": "branch", "pr": str(tmp_path / "nope")}
+        )
+        assert missing.status_code == 400 and "not a directory" in missing.json()["detail"]
+        nogit = await c.post("/api/preview", json={"source": "branch", "pr": str(plain)})
+        assert nogit.status_code == 400
+        badbase = await c.post(
+            "/api/preview",
+            json={"source": "branch", "pr": str(tmp_path / "repo"), "base": "--evil"},
+        )
+        assert badbase.status_code == 400
+
+
+# ---- cancel ---------------------------------------------------------------
+
+
+async def test_cancel_stops_a_running_review_and_frees_the_slot(git_repo, tmp_path):
+    gate = asyncio.Event()  # never set: the model call hangs until cancelled
+
+    class Hang(FakeLLMClient):
+        async def create(self, **kwargs):
+            await gate.wait()
+
+    app = web.create_app(
+        reports_dir=tmp_path / "reports",
+        client_factory=lambda: Hang({}),
+        loader=make_loader(git_repo),
+    )
+    async with http(app) as c:
+        run_id = (await c.post("/api/runs", json={"pr": "o/r#1"})).json()["run_id"]
+        await asyncio.sleep(0.1)
+        assert (await c.get("/api/config")).json()["busy"] is True
+        cancelled = await c.post(f"/api/runs/{run_id}/cancel")
+        assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+        assert (await c.get("/api/config")).json()["busy"] is False
+        state = (await c.get(f"/api/runs/{run_id}")).json()
+        assert state["status"] == "cancelled"
+        again = await c.post(f"/api/runs/{run_id}/cancel")
+        assert again.status_code == 409
+        assert (await c.post("/api/runs/nope/cancel")).status_code == 404
+        assert (await c.get("/api/runs")).json() == []  # nothing saved
+        follow_up = await c.post("/api/runs", json={"pr": "o/r#1"})
+        assert follow_up.status_code == 202
+        await c.post(f"/api/runs/{follow_up.json()['run_id']}/cancel")
+
+
+# ---- triage ---------------------------------------------------------------
+
+
+async def test_triage_is_saved_changed_cleared_and_summarised(app, tmp_path):
+    async with http(app) as c:
+        run_id = (await c.post("/api/runs", json={"pr": "o/r#1"})).json()["run_id"]
+        await wait_done(c, run_id)
+        url = f"/api/runs/{run_id}/triage"
+        r = await c.put(url, json={"index": 0, "verdict": "real"})
+        assert r.json() == {"triage": {"0": "real"}}
+        assert (await c.get(f"/api/runs/{run_id}")).json()["triage"] == {"0": "real"}
+        summary = (await c.get("/api/triage")).json()
+        assert summary["real"] == 1 and summary["precision"] == 1.0
+        await c.put(url, json={"index": 0, "verdict": "false_positive"})
+        assert (await c.get("/api/triage")).json()["precision"] == 0.0
+        await c.put(url, json={"index": 0, "verdict": None})
+        empty = (await c.get("/api/triage")).json()
+        assert empty["precision"] is None and empty["findings"] == 1
+    saved = json.loads((tmp_path / "reports" / f"{run_id}.json").read_text())
+    assert saved["triage"] == {}
+
+
+async def test_triage_rejects_bad_input(app):
+    async with http(app) as c:
+        run_id = (await c.post("/api/runs", json={"pr": "o/r#1"})).json()["run_id"]
+        await wait_done(c, run_id)
+        url = f"/api/runs/{run_id}/triage"
+        assert (await c.put(url, json={"index": 5, "verdict": "real"})).status_code == 422
+        assert (await c.put(url, json={"index": 0, "verdict": "bogus"})).status_code == 422
+        assert (await c.put(url, json={"index": -1, "verdict": "real"})).status_code == 422
+        bad = await c.put("/api/runs/..%2Fx/triage", json={"index": 0, "verdict": "real"})
+        assert bad.status_code == 404
+        assert (await c.put("/api/runs/nope/triage", json={"index": 0, "verdict": "real"})).status_code == 404
+
+
+def test_page_has_source_cancel_and_triage_controls():
+    html = (web.STATIC / "index.html").read_text()
+    assert 'name="source"' in html and 'id="cancelBtn"' in html
+    assert "/triage" in html and "false_positive" in html
+
+
+# ---- show the code --------------------------------------------------------
+
+
+async def test_result_includes_code_around_each_finding(app, tmp_path):
+    async with http(app) as c:
+        run_id = (await c.post("/api/runs", json={"pr": "o/r#1"})).json()["run_id"]
+        data = await wait_done(c, run_id)
+        saved = (await c.get(f"/api/runs/{run_id}")).json()
+    sn = data["snippets"][0]
+    assert sn["line"] == 5 and sn["start"] == 1
+    assert "query = f\"SELECT" in "\n".join(sn["lines"])
+    assert saved["snippets"] == data["snippets"]  # still there after the clone is gone
+
+
+def test_snippet_handles_missing_files_and_file_edges():
+    from conftest import make_finding
+
+    from pr_reviewer.models import ConsolidatedFinding, Report
+
+    report = Report(
+        base="a",
+        head="b",
+        files_reviewed=["x.py"],
+        findings=[
+            ConsolidatedFinding(finding=make_finding(file="x.py", line=2), reviewers=["security"]),
+            ConsolidatedFinding(finding=make_finding(file="gone.py", line=1), reviewers=["security"]),
+        ],
+    )
+    out = service.snippets(report, lambda p: "a\nb\nc" if p == "x.py" else None)
+    assert out[0] == {"start": 1, "line": 2, "lines": ["a", "b", "c"]}
+    assert out[1] is None
+
+
+# ---- reconnect ------------------------------------------------------------
+
+
+async def test_config_reports_the_active_run_and_its_log_can_be_replayed(git_repo, tmp_path):
+    gate = asyncio.Event()
+
+    class Slow(FakeLLMClient):
+        async def create(self, **kwargs):
+            await gate.wait()
+            return await super().create(**kwargs)
+
+    slow = Slow({"security": [submit_findings()], "editor": []})
+    app = web.create_app(
+        reports_dir=tmp_path / "reports",
+        client_factory=lambda: slow,
+        loader=make_loader(git_repo),
+    )
+    async with http(app) as c:
+        assert (await c.get("/api/config")).json()["active_run"] is None
+        run_id = (await c.post("/api/runs", json={"pr": "o/r#1", "editor": "rules"})).json()["run_id"]
+        active = (await c.get("/api/config")).json()["active_run"]
+        assert active["id"] == run_id and active["pr"] == "o/r#1"
+        # A second viewer (a refreshed page) gets the log from the start.
+        await asyncio.sleep(0.1)
+        gate.set()
+        await wait_done(c, run_id)
+        async with c.stream("GET", f"/api/runs/{run_id}/events") as stream:
+            lines = [ln async for ln in stream.aiter_lines() if ln.startswith("data:")]
+        assert json.loads(lines[0][5:])["type"] == "status"
+        assert (await c.get("/api/config")).json()["active_run"] is None
+
+
+# ---- compare runs ---------------------------------------------------------
+
+
+def _run(findings, **extra):
+    return {
+        "id": extra.get("id", "r"),
+        "pr": "o/r#1",
+        "findings": [
+            {"finding": {"file": f, "line": ln, "severity": sev, "title": t}}
+            for f, ln, sev, t in findings
+        ],
+    }
+
+
+def test_compare_matches_by_file_and_nearby_line():
+    a = _run([("a.py", 10, "high", "SQL"), ("b.py", 5, "low", "nit"), ("c.py", 1, "low", "x")])
+    b = _run([("a.py", 12, "medium", "SQL injection"), ("b.py", 50, "low", "other"), ("d.py", 3, "high", "new")])
+    out = service.compare_runs(a, b)
+    assert [(m["a"]["file"], m["severity_changed"]) for m in out["both"]] == [("a.py", True)]
+    assert {x["file"] for x in out["only_a"]} == {"b.py", "c.py"}
+    assert {x["file"] for x in out["only_b"]} == {"b.py", "d.py"}
+
+
+def test_compare_uses_each_b_finding_at_most_once():
+    a = _run([("a.py", 10, "high", "one"), ("a.py", 11, "high", "two")])
+    b = _run([("a.py", 10, "high", "only one")])
+    out = service.compare_runs(a, b)
+    assert len(out["both"]) == 1 and len(out["only_a"]) == 1 and out["only_b"] == []
+
+
+async def test_compare_endpoint_and_unknown_runs(app):
+    async with http(app) as c:
+        ids = []
+        for _ in range(2):
+            ids.append((await c.post("/api/runs", json={"pr": "o/r#1"})).json()["run_id"])
+            await wait_done(c, ids[-1])
+            await asyncio.sleep(1.1)  # run ids carry a one-second timestamp
+        out = (await c.get("/api/compare", params={"a": ids[0], "b": ids[1]})).json()
+        assert len(out["both"]) == 1 and out["only_a"] == [] and out["only_b"] == []
+        assert (await c.get("/api/compare", params={"a": ids[0], "b": "nope"})).status_code == 404
+        assert (await c.get("/api/compare", params={"a": "../x", "b": ids[0]})).status_code == 404
+
+
+def test_page_has_code_reconnect_and_compare():
+    html = (web.STATIC / "index.html").read_text()
+    assert "function snippet(" in html and "function resume(" in html
+    assert 'id="compareBtn"' in html and "/api/compare" in html
+
+
+def test_page_keeps_log_line_breaks_and_compares_older_to_newer():
+    html = (web.STATIC / "index.html").read_text()
+    assert "white-space:pre-wrap" in html.split("#log {")[1].split("}")[0]
+    assert ".reverse();" in html
+
+
+async def test_compare_rejects_runs_of_different_prs(app, tmp_path):
+    async with http(app) as c:
+        run_id = (await c.post("/api/runs", json={"pr": "o/r#1"})).json()["run_id"]
+        await wait_done(c, run_id)
+    reports = tmp_path / "reports"
+    other = json.loads((reports / f"{run_id}.json").read_text())
+    other["pr"] = "x/y#9"
+    (reports / "other-run.json").write_text(json.dumps(other))
+    async with http(app) as c:
+        r = await c.get("/api/compare", params={"a": run_id, "b": "other-run"})
+    assert r.status_code == 400 and "same PR" in r.json()["detail"]
+
+
+def test_page_disables_compare_across_different_prs():
+    html = (web.STATIC / "index.html").read_text()
+    assert "data-pr=" in html and "e.dataset.pr !== pr" in html
