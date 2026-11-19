@@ -1,9 +1,9 @@
 import pytest
 from conftest import FakeLLMClient, submit_findings, tool_call
 
-from pr_reviewer.agent import AgentRunError, run_agent
-from pr_reviewer.llm import LLMResponse, ToolCall
-from pr_reviewer.reviewers import PROMPTS, submit_findings_tool
+from pr_reviewer.agents.llm import LLMResponse, ToolCall
+from pr_reviewer.agents.loop import AgentRunError, run_agent
+from pr_reviewer.agents.reviewers import PROMPTS, submit_findings_tool
 
 
 async def run(client, tools, **kwargs):
@@ -172,7 +172,7 @@ async def test_submit_mixed_with_tools_is_deferred(tools):
 async def test_cached_input_counts_toward_the_context_budget_and_usage(repo_tools):
     from conftest import submit_findings
 
-    from pr_reviewer.llm import LLMResponse
+    from pr_reviewer.agents.llm import LLMResponse
 
     class Cached(FakeLLMClient):
         async def create(self, **kwargs):

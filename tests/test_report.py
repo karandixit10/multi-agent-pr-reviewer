@@ -10,7 +10,7 @@ from conftest import (
     submit_report,
 )
 
-from pr_reviewer.cli import (
+from pr_reviewer.frontends.cli import (
     EXIT_ERROR,
     EXIT_FINDINGS,
     EXIT_INCOMPLETE,
@@ -27,7 +27,7 @@ from pr_reviewer.models import (
     SkippedFile,
     Usage,
 )
-from pr_reviewer.report import render_markdown
+from pr_reviewer.output.report import render_markdown
 
 
 def test_report_renders_findings_footer_and_usage():
@@ -367,13 +367,13 @@ def test_cli_reviews_a_fetched_pull_request(git_repo, monkeypatch, capsys):
     git(git_repo, "update-ref", "refs/pull/7/head", "feature")
 
     def fake_fetch(ref, dest):
-        from pr_reviewer.pr_source import fetch_pull_request
+        from pr_reviewer.change.pr_source import fetch_pull_request
 
         return fetch_pull_request(
             ref, dest, clone_url=str(git_repo), base_branch="main"
         )
 
-    monkeypatch.setattr("pr_reviewer.cli.fetch_pull_request", fake_fetch)
+    monkeypatch.setattr("pr_reviewer.frontends.cli.fetch_pull_request", fake_fetch)
     code = main(["o/r#7", "--dry-run"])
     out = capsys.readouterr().out
     assert code == 0
@@ -412,7 +412,7 @@ def test_verdict_for_clean_and_low_severity_reports():
 
 
 def test_summary_is_plain_without_color_and_ansi_with_it():
-    from pr_reviewer.terminal import render_summary
+    from pr_reviewer.output.terminal import render_summary
 
     report = Report(
         base="main",
@@ -430,7 +430,7 @@ def test_summary_is_plain_without_color_and_ansi_with_it():
 def test_use_color_respects_no_color_and_tty(monkeypatch):
     import io
 
-    from pr_reviewer.terminal import use_color
+    from pr_reviewer.output.terminal import use_color
 
     class Tty(io.StringIO):
         def isatty(self):
@@ -458,7 +458,7 @@ def test_cli_without_verbose_hides_agent_steps(git_repo, capsys):
 
 
 def test_describe_call_is_readable():
-    from pr_reviewer.agent import describe_call
+    from pr_reviewer.agents.loop import describe_call
 
     assert (
         describe_call("read_file", {"path": "a.py", "start_line": 1, "end_line": 40})
@@ -502,7 +502,7 @@ def test_explicit_output_wins_over_the_reports_folder(git_repo, tmp_path, monkey
 def test_default_report_path_is_filename_safe():
     from datetime import datetime
 
-    from pr_reviewer.cli import default_report_path
+    from pr_reviewer.frontends.cli import default_report_path
 
     path = default_report_path(
         "https://github.com/o/r/pull/1", datetime(2026, 11, 18, 9, 5, 7)

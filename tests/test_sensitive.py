@@ -1,6 +1,6 @@
 import pytest
 
-from pr_reviewer.sensitive import is_sensitive_path
+from pr_reviewer.change.sensitive import is_sensitive_path
 
 
 @pytest.mark.parametrize(

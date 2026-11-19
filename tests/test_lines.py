@@ -1,6 +1,6 @@
 import pytest
 
-from pr_reviewer.lines import split_lines
+from pr_reviewer.change.lines import split_lines
 
 
 @pytest.mark.parametrize(

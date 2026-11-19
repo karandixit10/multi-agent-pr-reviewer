@@ -1,7 +1,7 @@
 import pytest
 from conftest import git
 
-from pr_reviewer.git_diff import GitError, load_review_context, parse_diff
+from pr_reviewer.change.git_diff import GitError, load_review_context, parse_diff
 
 SAMPLE_DIFF = """\
 diff --git a/src/calc.py b/src/calc.py
@@ -142,7 +142,7 @@ def test_line_numbers_survive_form_feeds_and_unicode_separators(git_repo):
 
 
 def test_detect_base_branch_falls_back_to_master(tmp_path):
-    from pr_reviewer.git_diff import detect_base_branch
+    from pr_reviewer.change.git_diff import detect_base_branch
 
     repo = tmp_path / "r"
     repo.mkdir()
@@ -154,7 +154,7 @@ def test_detect_base_branch_falls_back_to_master(tmp_path):
 
 
 def test_detect_base_branch_prefers_remote_default(git_repo):
-    from pr_reviewer.git_diff import detect_base_branch
+    from pr_reviewer.change.git_diff import detect_base_branch
 
     git(git_repo, "branch", "develop", "main")
     git(git_repo, "update-ref", "refs/remotes/origin/develop", "develop")
@@ -165,7 +165,7 @@ def test_detect_base_branch_prefers_remote_default(git_repo):
 def test_detect_base_branch_errors_when_nothing_matches(tmp_path):
     import pytest as _pytest
 
-    from pr_reviewer.git_diff import GitError, detect_base_branch
+    from pr_reviewer.change.git_diff import GitError, detect_base_branch
 
     repo = tmp_path / "r"
     repo.mkdir()
@@ -201,7 +201,7 @@ def test_worktree_snapshot_includes_unstaged_and_new_files(git_repo):
 
 
 def test_snapshot_tools_read_from_the_snapshot_tree(git_repo):
-    from pr_reviewer.tools import RepoTools
+    from pr_reviewer.agents.tools import RepoTools
 
     (git_repo / "fresh.py").write_text("C = 3\n")
     context = load_review_context(git_repo, "main", snapshot="worktree")

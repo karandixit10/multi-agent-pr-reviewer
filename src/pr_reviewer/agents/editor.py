@@ -20,9 +20,11 @@ from pydantic import (
     model_validator,
 )
 
-from pr_reviewer.agent import run_agent
-from pr_reviewer.lines import split_lines
-from pr_reviewer.llm import LLMClient
+from pr_reviewer.agents.llm import LLMClient
+from pr_reviewer.agents.loop import run_agent
+from pr_reviewer.agents.tools import RepoTools
+from pr_reviewer.agents.untrusted import new_boundary, untrusted_notice, wrap
+from pr_reviewer.change.lines import split_lines
 from pr_reviewer.models import (
     BLOCKING_SEVERITIES,
     REVIEWER_NAMES,
@@ -36,8 +38,6 @@ from pr_reviewer.models import (
     ReviewResult,
     Severity,
 )
-from pr_reviewer.tools import RepoTools
-from pr_reviewer.untrusted import new_boundary, untrusted_notice, wrap
 
 EDITOR_MAX_STEPS = 10
 SUBMIT_TOOL_NAME = "submit_report"

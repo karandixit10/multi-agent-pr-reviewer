@@ -2,7 +2,7 @@
 
 `pr-review` runs three specialist AI reviewers (security, correctness, tests) on a code change. An editor agent then merges their findings into one report.
 
-If `pr-review` is not on your PATH, use `python -m pr_reviewer.cli ...` with a Python 3.11+ interpreter. The same goes for `pr-review-eval` and `python -m pr_reviewer.evals.harness`.
+If `pr-review` is not on your PATH, use `python -m pr_reviewer.frontends.cli ...` with a Python 3.11+ interpreter. The same goes for `pr-review-eval` and `python -m pr_reviewer.evals.harness`.
 
 ## Setup
 

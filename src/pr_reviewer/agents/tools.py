@@ -8,10 +8,10 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from pr_reviewer.git_diff import GitError, run_git
-from pr_reviewer.lines import split_lines
+from pr_reviewer.change.git_diff import GitError, run_git
+from pr_reviewer.change.lines import split_lines
+from pr_reviewer.change.sensitive import is_sensitive_path
 from pr_reviewer.models import ReviewContext
-from pr_reviewer.sensitive import is_sensitive_path
 
 MAX_OUTPUT_CHARS = 20_000
 MAX_READ_LINES = 400

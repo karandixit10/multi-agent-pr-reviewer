@@ -189,25 +189,37 @@ model calls, and each call resends the conversation so far.
 
 ```text
 src/pr_reviewer/
-  models.py          # Finding schema and shared review data
-  git_diff.py        # Safe git invocation, diff parsing, base detection, snapshots
-  pr_source.py       # PR URL parsing, temporary clone, fetch and prefetch
-  llm.py             # Model client (Anthropic SDK, gateway-compatible), prompt caching
-  tools.py           # Read-only repository tools for agents
-  agent.py           # Tool-use loop with step and context budgets, live events
-  reviewers.py       # Reviewer prompts, prompt building, concurrent runs
-  editor.py          # Grounding check, editor agent, rule-based fallback
-  report.py          # Markdown rendering
-  terminal.py        # Colored terminal summary
-  sensitive.py       # Secrets-file deny-list
-  untrusted.py       # Per-run boundary tags for untrusted content
-  lines.py           # Git-compatible line splitting
-  cli.py             # pr-review command
-  evals/             # Labeled cases and the pr-review-eval harness
-tests/               # pytest suite with scripted fake model client
-.claude/skills/      # review-pr, run-checks, run-eval for Claude Code
-reports/             # Saved reviews (git-ignored)
+  models.py            # Finding schema and shared review data (used by everything)
+  change/              # 1. Get the change to review
+    git_diff.py        #    safe git invocation, diff parsing, base detection, snapshots
+    pr_source.py       #    PR URL parsing, temporary clone, fetch and prefetch
+    sensitive.py       #    secrets-file deny-list
+    lines.py           #    git-compatible line splitting
+  agents/              # 2. Review it
+    llm.py             #    model client (Anthropic SDK, gateway-compatible), prompt caching
+    loop.py            #    tool-use loop with step and context budgets, live events
+    tools.py           #    read-only repository tools for agents
+    untrusted.py       #    per-run boundary tags for untrusted content
+    reviewers.py       #    reviewer prompts, prompt building, concurrent runs
+    editor.py          #    grounding check, editor agent, rule-based fallback
+  output/              # 3. Present it
+    report.py          #    Markdown rendering and the verdict
+    terminal.py        #    coloured terminal summary
+  frontends/           # 4. Drive it
+    cli.py             #    pr-review command
+    web.py             #    pr-review-ui: FastAPI app, live events, history
+    service.py         #    pipeline steps used by the web UI
+    static/index.html  #    the web page
+  evals/               # 5. Score it: labeled cases and the pr-review-eval harness
+tests/                 # pytest suite with scripted fake model client
+docs/                  # usage guide
+.claude/skills/        # review-pr, run-checks, run-eval for Claude Code
+reports/               # saved reviews (git-ignored)
 ```
+
+Data flows `change -> agents -> output`, and `frontends` calls all three. Imports only
+go forward in the order `models`, `change`, `agents`, `output`, `frontends`, `evals`, never
+backwards (checked by reading every import). `output` depends only on `models`.
 
 ## Status
 

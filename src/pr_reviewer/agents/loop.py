@@ -5,9 +5,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from pr_reviewer.llm import LLMClient, LLMResponse
+from pr_reviewer.agents.llm import LLMClient, LLMResponse
+from pr_reviewer.agents.tools import RepoTools, ToolError
 from pr_reviewer.models import Usage
-from pr_reviewer.tools import RepoTools, ToolError
 
 DEFAULT_MAX_STEPS = 12
 DEFAULT_MAX_CONTEXT_TOKENS = 150_000

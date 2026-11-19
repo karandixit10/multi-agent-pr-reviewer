@@ -22,11 +22,11 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from pr_reviewer import service
-from pr_reviewer.git_diff import GitError
-from pr_reviewer.llm import DEFAULT_MODEL, MODEL_ENV_VAR, LLMClient
+from pr_reviewer.agents.llm import DEFAULT_MODEL, MODEL_ENV_VAR, LLMClient
+from pr_reviewer.change.git_diff import GitError
+from pr_reviewer.frontends import service
 from pr_reviewer.models import REVIEWER_NAMES
-from pr_reviewer.report import render_markdown
+from pr_reviewer.output.report import render_markdown
 
 STATIC = Path(__file__).parent / "static"
 _RUN_ID = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
@@ -64,7 +64,7 @@ def default_client() -> LLMClient:
         raise service.ServiceError(
             "ANTHROPIC_API_KEY is not set on the server (put it in ./.env)"
         )
-    from pr_reviewer.llm import AnthropicClient
+    from pr_reviewer.agents.llm import AnthropicClient
 
     return AnthropicClient()
 
@@ -272,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from types import SimpleNamespace
 
-    from pr_reviewer.cli import _apply_env_file
+    from pr_reviewer.frontends.cli import _apply_env_file
 
     _apply_env_file(SimpleNamespace(env_file=None))
     import uvicorn

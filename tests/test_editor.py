@@ -11,15 +11,15 @@ from conftest import (
     tool_call,
 )
 
-from pr_reviewer.editor import (
+from pr_reviewer.agents.editor import (
     consolidate,
     edit_with_agent,
     submit_report_tool,
     unsupported_reason,
 )
-from pr_reviewer.git_diff import load_review_context
+from pr_reviewer.agents.tools import RepoTools
+from pr_reviewer.change.git_diff import load_review_context
 from pr_reviewer.models import ReviewResult
-from pr_reviewer.tools import RepoTools
 
 
 def test_supported_finding_passes(context):

@@ -3,13 +3,13 @@ import re
 import pytest
 from conftest import FakeLLMClient, raw_finding, submit_findings, tool_call
 
-from pr_reviewer.models import ReviewContext, SkippedFile
-from pr_reviewer.reviewers import (
+from pr_reviewer.agents.reviewers import (
     parse_findings,
     render_context,
     run_reviewers,
     submit_findings_tool,
 )
+from pr_reviewer.models import ReviewContext, SkippedFile
 
 
 async def test_runs_all_reviewer_agents(context, tools):

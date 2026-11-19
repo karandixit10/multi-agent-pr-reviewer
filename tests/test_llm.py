@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pr_reviewer.llm import AnthropicClient, LLMError, ToolCall
+from pr_reviewer.agents.llm import AnthropicClient, LLMError, ToolCall
 
 
 class StubMessages:
@@ -84,7 +84,7 @@ def test_sdk_client_uses_base_url_env(monkeypatch):
 
 
 def test_cache_breakpoint_marks_last_block_without_mutating_input():
-    from pr_reviewer.llm import with_cache_breakpoint
+    from pr_reviewer.agents.llm import with_cache_breakpoint
 
     messages = [
         {"role": "user", "content": "first"},

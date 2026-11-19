@@ -17,8 +17,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pr_reviewer.agents.llm import LLMClient
 from pr_reviewer.evals.cases import CASES, Case
-from pr_reviewer.llm import LLMClient
 from pr_reviewer.models import ConsolidatedFinding, Report
 
 LINE_TOLERANCE = 3
@@ -116,10 +116,10 @@ def score(
 
 
 async def run_case(case: Case, root: Path, client: LLMClient) -> CaseResult:
-    from pr_reviewer.editor import edit_with_agent
-    from pr_reviewer.git_diff import load_review_context
-    from pr_reviewer.reviewers import run_reviewers
-    from pr_reviewer.tools import RepoTools
+    from pr_reviewer.agents.editor import edit_with_agent
+    from pr_reviewer.agents.reviewers import run_reviewers
+    from pr_reviewer.agents.tools import RepoTools
+    from pr_reviewer.change.git_diff import load_review_context
 
     repo, labeled = build_repo(case, root)
     context = load_review_context(repo, "main", "feature")
@@ -224,13 +224,13 @@ def main(argv: list[str] | None = None, client: LLMClient | None = None) -> int:
         import os
         from types import SimpleNamespace
 
-        from pr_reviewer.cli import _apply_env_file
+        from pr_reviewer.frontends.cli import _apply_env_file
 
         _apply_env_file(SimpleNamespace(env_file=None))
         if not os.environ.get("ANTHROPIC_API_KEY"):
             print("pr-review-eval: set ANTHROPIC_API_KEY", file=sys.stderr)
             return 2
-        from pr_reviewer.llm import AnthropicClient
+        from pr_reviewer.agents.llm import AnthropicClient
 
         client = AnthropicClient(model=args.model)
     results = asyncio.run(run_all(client, args.case, args.repeat))

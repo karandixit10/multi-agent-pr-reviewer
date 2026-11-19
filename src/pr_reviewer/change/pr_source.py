@@ -12,7 +12,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from pr_reviewer.git_diff import GitError, run_git
+from pr_reviewer.change.git_diff import GitError, run_git
 
 _URL = re.compile(
     r"^https://github\.com/(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)/pull/(?P<number>\d+)"

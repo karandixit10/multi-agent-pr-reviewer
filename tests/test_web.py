@@ -5,8 +5,8 @@ import httpx
 import pytest
 from conftest import FakeLLMClient, raw_finding, submit_findings, submit_report
 
-from pr_reviewer import service, web
-from pr_reviewer.git_diff import load_review_context
+from pr_reviewer.change.git_diff import load_review_context
+from pr_reviewer.frontends import service, web
 
 
 def make_loader(git_repo):

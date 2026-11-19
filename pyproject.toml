@@ -15,15 +15,15 @@ ui = ["fastapi>=0.110", "uvicorn>=0.29"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.8", "httpx>=0.27", "fastapi>=0.110", "uvicorn>=0.29"]
 
 [project.scripts]
-pr-review = "pr_reviewer.cli:main"
+pr-review = "pr_reviewer.frontends.cli:main"
 pr-review-eval = "pr_reviewer.evals.harness:main"
-pr-review-ui = "pr_reviewer.web:main"
+pr-review-ui = "pr_reviewer.frontends.web:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-pr_reviewer = ["static/*.html"]
+"pr_reviewer.frontends" = ["static/*.html"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

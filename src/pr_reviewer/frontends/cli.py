@@ -11,31 +11,31 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
-from pr_reviewer.agent import DEFAULT_MAX_STEPS
-from pr_reviewer.editor import EDITOR_MAX_STEPS, consolidate, edit_with_agent
-from pr_reviewer.git_diff import (
+from pr_reviewer.agents.editor import EDITOR_MAX_STEPS, consolidate, edit_with_agent
+from pr_reviewer.agents.llm import MODEL_ENV_VAR, LLMClient
+from pr_reviewer.agents.loop import DEFAULT_MAX_STEPS
+from pr_reviewer.agents.reviewers import (
+    DEFAULT_CONTEXT_LINES,
+    DEFAULT_MAX_FILE_CHARS,
+    DEFAULT_MAX_PROMPT_CHARS,
+    run_reviewers,
+)
+from pr_reviewer.agents.tools import RepoTools
+from pr_reviewer.change.git_diff import (
     GitError,
     detect_base_branch,
     load_review_context,
     run_git,
 )
-from pr_reviewer.llm import MODEL_ENV_VAR, LLMClient
+from pr_reviewer.change.pr_source import fetch_pull_request, parse_pr_ref
 from pr_reviewer.models import (
     BLOCKING_SEVERITIES,
     REVIEWER_NAMES,
     Report,
     ReviewContext,
 )
-from pr_reviewer.pr_source import fetch_pull_request, parse_pr_ref
-from pr_reviewer.report import render_markdown
-from pr_reviewer.reviewers import (
-    DEFAULT_CONTEXT_LINES,
-    DEFAULT_MAX_FILE_CHARS,
-    DEFAULT_MAX_PROMPT_CHARS,
-    run_reviewers,
-)
-from pr_reviewer.terminal import render_summary, use_color
-from pr_reviewer.tools import RepoTools
+from pr_reviewer.output.report import render_markdown
+from pr_reviewer.output.terminal import render_summary, use_color
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -319,7 +319,7 @@ def main(argv: Sequence[str] | None = None, client: LLMClient | None = None) -> 
 
 
 def _estimate(context: ReviewContext, args: argparse.Namespace) -> str:
-    from pr_reviewer.reviewers import render_context
+    from pr_reviewer.agents.reviewers import render_context
 
     prompt = render_context(
         context,
@@ -393,7 +393,7 @@ def _run(args: argparse.Namespace, client: LLMClient | None) -> int:
                     file=sys.stderr,
                 )
                 return EXIT_ERROR
-            from pr_reviewer.llm import AnthropicClient
+            from pr_reviewer.agents.llm import AnthropicClient
 
             client = AnthropicClient(model=args.model)
         _say(args, f"reviewing {len(context.files)} file(s)")

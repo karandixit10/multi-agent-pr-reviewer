@@ -1,8 +1,12 @@
 import pytest
 from conftest import git
 
-from pr_reviewer.git_diff import GitError, load_review_context
-from pr_reviewer.pr_source import PullRequestRef, fetch_pull_request, parse_pr_ref
+from pr_reviewer.change.git_diff import GitError, load_review_context
+from pr_reviewer.change.pr_source import (
+    PullRequestRef,
+    fetch_pull_request,
+    parse_pr_ref,
+)
 
 
 @pytest.mark.parametrize(
@@ -54,7 +58,7 @@ def test_fetch_reports_a_missing_pr(git_repo, tmp_path):
 
 
 def test_fetched_clone_disables_the_commit_graph(git_repo, tmp_path):
-    from pr_reviewer.git_diff import run_git
+    from pr_reviewer.change.git_diff import run_git
 
     git(git_repo, "update-ref", "refs/pull/5/head", "feature")
     dest = tmp_path / "clone"
@@ -67,7 +71,7 @@ def test_fetched_clone_disables_the_commit_graph(git_repo, tmp_path):
 
 
 def test_search_code_works_in_a_fetched_clone(git_repo, tmp_path):
-    from pr_reviewer.tools import RepoTools
+    from pr_reviewer.agents.tools import RepoTools
 
     git(git_repo, "update-ref", "refs/pull/5/head", "feature")
     dest = tmp_path / "clone"
@@ -81,7 +85,7 @@ def test_search_code_works_in_a_fetched_clone(git_repo, tmp_path):
 
 
 def test_prefetch_failure_does_not_break_the_fetch(git_repo, tmp_path, monkeypatch):
-    import pr_reviewer.pr_source as source
+    import pr_reviewer.change.pr_source as source
 
     def boom(*args, **kwargs):
         raise GitError("nope")

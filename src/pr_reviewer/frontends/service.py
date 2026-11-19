@@ -10,20 +10,20 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from pr_reviewer.editor import consolidate, edit_with_agent
-from pr_reviewer.git_diff import load_review_context
-from pr_reviewer.llm import LLMClient
-from pr_reviewer.models import REVIEWER_NAMES, SEVERITY_ORDER, Report, ReviewContext
-from pr_reviewer.pr_source import fetch_pull_request, parse_pr_ref
-from pr_reviewer.report import verdict, verdict_level
-from pr_reviewer.reviewers import (
+from pr_reviewer.agents.editor import consolidate, edit_with_agent
+from pr_reviewer.agents.llm import LLMClient
+from pr_reviewer.agents.reviewers import (
     DEFAULT_CONTEXT_LINES,
     DEFAULT_MAX_FILE_CHARS,
     DEFAULT_MAX_PROMPT_CHARS,
     render_context,
     run_reviewers,
 )
-from pr_reviewer.tools import RepoTools
+from pr_reviewer.agents.tools import RepoTools
+from pr_reviewer.change.git_diff import load_review_context
+from pr_reviewer.change.pr_source import fetch_pull_request, parse_pr_ref
+from pr_reviewer.models import REVIEWER_NAMES, SEVERITY_ORDER, Report, ReviewContext
+from pr_reviewer.output.report import verdict, verdict_level
 
 DEFAULT_MAX_FILES = 100
 DEFAULT_MAX_STEPS = 12

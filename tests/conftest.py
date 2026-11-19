@@ -5,12 +5,12 @@ from typing import Any
 
 import pytest
 
-from pr_reviewer.editor import EDITOR_PROMPT
-from pr_reviewer.git_diff import load_review_context
-from pr_reviewer.llm import LLMResponse, ToolCall
+from pr_reviewer.agents.editor import EDITOR_PROMPT
+from pr_reviewer.agents.llm import LLMResponse, ToolCall
+from pr_reviewer.agents.reviewers import PROMPTS
+from pr_reviewer.agents.tools import RepoTools
+from pr_reviewer.change.git_diff import load_review_context
 from pr_reviewer.models import FileDiff, Finding, Hunk, ReviewContext
-from pr_reviewer.reviewers import PROMPTS
-from pr_reviewer.tools import RepoTools
 
 APP_SOURCE = """\
 import sqlite3

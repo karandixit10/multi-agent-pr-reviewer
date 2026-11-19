@@ -4,7 +4,7 @@ import os
 from typing import TextIO
 
 from pr_reviewer.models import SEVERITY_ORDER, Report
-from pr_reviewer.report import BADGES, verdict_level
+from pr_reviewer.output.report import BADGES, verdict_level
 
 _CODES = {
     "red": "31",

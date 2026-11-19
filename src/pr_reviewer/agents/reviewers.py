@@ -7,9 +7,11 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from pr_reviewer.agent import DEFAULT_MAX_STEPS, run_agent
-from pr_reviewer.lines import split_lines
-from pr_reviewer.llm import LLMClient
+from pr_reviewer.agents.llm import LLMClient
+from pr_reviewer.agents.loop import DEFAULT_MAX_STEPS, run_agent
+from pr_reviewer.agents.tools import RepoTools
+from pr_reviewer.agents.untrusted import new_boundary, untrusted_notice, wrap
+from pr_reviewer.change.lines import split_lines
 from pr_reviewer.models import (
     REVIEWER_NAMES,
     AgentError,
@@ -20,8 +22,6 @@ from pr_reviewer.models import (
     ReviewerName,
     ReviewResult,
 )
-from pr_reviewer.tools import RepoTools
-from pr_reviewer.untrusted import new_boundary, untrusted_notice, wrap
 
 DEFAULT_MAX_FILE_CHARS = 20_000
 DEFAULT_MAX_PROMPT_CHARS = 60_000

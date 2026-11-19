@@ -23,7 +23,7 @@ pr-review --uncommitted -v --no-fail       # working tree incl. new files
 pr-review --base origin/main --head HEAD -v --no-fail
 ```
 
-If `pr-review` is not on PATH use `<python> -m pr_reviewer.cli ...` with the interpreter from the `run-checks` skill.
+If `pr-review` is not on PATH use `<python> -m pr_reviewer.frontends.cli ...` with the interpreter from the `run-checks` skill.
 
 ## Reporting results
 

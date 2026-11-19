@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from pr_reviewer.lines import split_lines
+from pr_reviewer.change.lines import split_lines
+from pr_reviewer.change.sensitive import is_sensitive_path
 from pr_reviewer.models import FileDiff, Hunk, ReviewContext, SkippedFile
-from pr_reviewer.sensitive import is_sensitive_path
 
 _HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 

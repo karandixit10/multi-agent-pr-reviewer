@@ -1,4 +1,4 @@
-from pr_reviewer.untrusted import new_boundary, untrusted_notice, wrap
+from pr_reviewer.agents.untrusted import new_boundary, untrusted_notice, wrap
 
 
 def test_boundary_is_random_hex():

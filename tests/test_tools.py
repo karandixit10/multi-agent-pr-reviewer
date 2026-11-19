@@ -1,14 +1,14 @@
 import pytest
 from conftest import git
 
-from pr_reviewer.git_diff import load_review_context
-from pr_reviewer.tools import (
+from pr_reviewer.agents.tools import (
     MAX_LIST_ENTRIES,
     MAX_OUTPUT_CHARS,
     MAX_SEARCH_LINES,
     RepoTools,
     ToolError,
 )
+from pr_reviewer.change.git_diff import load_review_context
 
 
 def test_read_file_numbers_lines_and_respects_range(repo_tools):
