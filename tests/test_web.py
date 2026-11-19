@@ -516,3 +516,19 @@ async def test_compare_rejects_runs_of_different_prs(app, tmp_path):
 def test_page_disables_compare_across_different_prs():
     html = (web.STATIC / "index.html").read_text()
     assert "data-pr=" in html and "e.dataset.pr !== pr" in html
+
+
+async def test_config_reports_the_repo_the_server_runs_in(git_repo, monkeypatch, tmp_path):
+    monkeypatch.chdir(git_repo)
+    app = web.create_app(reports_dir=tmp_path / "reports", client_factory=scripted_client)
+    async with http(app) as c:
+        assert (await c.get("/api/config")).json()["default_repo"] == str(git_repo.resolve())
+    monkeypatch.chdir(tmp_path)  # not a git repository
+    app = web.create_app(reports_dir=tmp_path / "reports", client_factory=scripted_client)
+    async with http(app) as c:
+        assert (await c.get("/api/config")).json()["default_repo"] is None
+
+
+def test_page_prefills_the_current_project():
+    html = (web.STATIC / "index.html").read_text()
+    assert "defaultRepo = c.default_repo" in html and "$('pr').value = defaultRepo" in html

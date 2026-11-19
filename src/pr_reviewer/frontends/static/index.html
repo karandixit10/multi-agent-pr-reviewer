@@ -130,6 +130,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let currentRun = null;
+let defaultRepo = null;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
   ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n) => Number(n || 0).toLocaleString();
@@ -139,6 +140,10 @@ function syncSource() {
   const s = source(), local = s !== 'pr';
   $('prLabel').textContent = local ? 'Path of a local git repository' : 'Pull request';
   $('pr').placeholder = local ? '/path/to/repo' : 'owner/repo#123  or  https://github.com/owner/repo/pull/123';
+  // Prefill the project the server runs in; undo it when switching back to a PR.
+  const v = $('pr').value.trim();
+  if (local && defaultRepo && (v === '' || /^(https?:\/\/|[\w.-]+\/[\w.-]+#\d+$)/.test(v))) $('pr').value = defaultRepo;
+  if (!local && /^[\/~]/.test(v)) $('pr').value = '';  // a path is not a PR reference
   $('baseRow').classList.toggle('hidden', !local);
   $('localNote').classList.toggle('hidden', !local);
   $('runBtn').disabled = true;
@@ -177,6 +182,7 @@ async function loadConfig() {
   try {
     const c = await api('/api/config');
     $('cfg').textContent = `Model: ${c.model}` + (c.has_api_key ? '' : ' · ANTHROPIC_API_KEY not set on the server');
+    defaultRepo = c.default_repo || null;
     if (c.active_run && !currentRun) resume(c.active_run);
   } catch (e) { $('cfg').textContent = ''; }
 }

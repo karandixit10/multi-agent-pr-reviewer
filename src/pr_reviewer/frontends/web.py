@@ -105,6 +105,7 @@ def create_app(
     runs: dict[str, Run] = {}
     state: dict[str, Any] = {"active": None}
     triage_lock = threading.Lock()
+    default_repo = service.current_repo()
 
     def fetch(req: ReviewRequest):
         scratch = Path(tempfile.mkdtemp(prefix="pr-review-ui-"))
@@ -138,6 +139,7 @@ def create_app(
             "reviewers": list(REVIEWER_NAMES),
             "has_api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
             "busy": state["active"] is not None,
+            "default_repo": default_repo,
             "active_run": (
                 {"id": state["active"].id, "pr": state["active"].pr}
                 if state["active"] is not None and state["active"].id != "pending"

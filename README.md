@@ -199,7 +199,7 @@ A local page for reviewing a public GitHub PR, or a repository on this machine, 
 
 1. Choose what to review: a public PR (paste `owner/repo#123` or a PR URL), or a
    local repository (enter its path, pick a branch, staged or uncommitted changes,
-   and optionally a base). The local repository is only read. Then tick the
+   and optionally a base; the path is prefilled with the project the server was started in). The local repository is only read. Then tick the
    reviewers and pick the editor
    (`agent`, or `rules`: a fixed program merges the findings, so the editor step
    makes no model call; the reviewers still do).

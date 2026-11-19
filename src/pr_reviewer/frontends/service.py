@@ -60,6 +60,14 @@ def load_pull_request(
 LOCAL_MODES = ("branch", "staged", "uncommitted")
 
 
+def current_repo() -> str | None:
+    """The git repository the server was started in, if any (to prefill the page)."""
+    try:
+        return run_git(Path.cwd(), "rev-parse", "--show-toplevel").decode().strip() or None
+    except (GitError, OSError):
+        return None
+
+
 def load_local(
     path: str,
     mode: str,

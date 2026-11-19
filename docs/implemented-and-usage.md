@@ -89,7 +89,7 @@ pr-review-ui --port 9000 --reports-dir ./reports
 | Feature | How |
 | --- | --- |
 | Review a public PR | paste `owner/repo#123` or a PR URL, pick reviewers and editor |
-| Review local changes | choose a local branch, staged or uncommitted changes, enter the repo path and an optional base (the repo is only read) |
+| Review local changes | choose a local branch, staged or uncommitted changes, the repo path is prefilled with the project the server runs in; optional base; the repo is only read |
 | Estimate cost with no model calls | **Preview** button (`POST /api/preview`) |
 | Start a review | **Run review** (`POST /api/runs`), enabled after a preview |
 | Watch agents live | log on the page (`GET /api/runs/{id}/events`, Server-Sent Events) |
@@ -144,7 +144,7 @@ Tests use a scripted `FakeLLMClient` and never call the real API.
 - **Cost control:** prompt caching, hunk excerpts, a total prompt budget, step limits, `--dry-run`. On `pallets/click#3827` (one run each) fresh tokens fell from 504k to 185k.
 - **Output:** Markdown report, coloured terminal summary, live `-v` view, exit codes.
 - **Evaluation:** 14 labeled cases. In the latest full run (one run, 212,545 tokens) 11/11 seeded bugs were found and 3/3 clean controls were clean.
-- **Quality checks:** 253 tests pass and lint is clean.
+- **Quality checks:** 255 tests pass and lint is clean.
 
 ## Not implemented or not verified
 
