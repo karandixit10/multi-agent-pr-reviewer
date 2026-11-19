@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR Reviewer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%230969da'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#fff; --fg:#1b1f24; --muted:#59636e; --line:#d1d9e0; --card:#f6f8fa;
+          --crit:#cf222e; --high:#d1581a; --med:#9a6700; --low:#0969da; --ok:#1a7f37; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0d1117; --fg:#e6edf3; --muted:#8d96a0; --line:#30363d; --card:#161b22;
+            --crit:#ff7b72; --high:#ffa657; --med:#d29922; --low:#79c0ff; --ok:#3fb950; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:17px; margin:28px 0 10px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  input[type=text] { width:100%; padding:9px 11px; border:1px solid var(--line); border-radius:6px;
+                     background:var(--bg); color:var(--fg); font:inherit; }
+  .row { display:flex; gap:18px; flex-wrap:wrap; margin:14px 0; align-items:center; }
+  .row label { font-weight:400; display:inline-flex; gap:6px; margin:0; align-items:center; }
+  button { padding:8px 14px; border:1px solid var(--line); border-radius:6px; background:var(--bg);
+           color:var(--fg); font:inherit; cursor:pointer; }
+  button.primary { background:var(--low); border-color:var(--low); color:#fff; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .muted { color:var(--muted); } .err { color:var(--crit); }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+  .banner { padding:12px 16px; border-radius:8px; font-weight:600; border:1px solid var(--line); }
+  .banner.blocking { border-color:var(--crit); color:var(--crit); }
+  .banner.suggested, .banner.incomplete { border-color:var(--med); color:var(--med); }
+  .banner.clean { border-color:var(--ok); color:var(--ok); }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; font-weight:600;
+          border:1px solid currentColor; }
+  .critical { color:var(--crit); } .high { color:var(--high); }
+  .medium { color:var(--med); } .low { color:var(--low); }
+  .finding { border:1px solid var(--line); border-radius:8px; padding:14px; margin:12px 0; }
+  .finding h3 { margin:0 0 6px; font-size:15px; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:10px;
+        overflow:auto; font-size:13px; white-space:pre-wrap; word-break:break-word; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:12px 0; }
+  .stat { border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .stat b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
+  #log { max-height:260px; overflow:auto; font-family:ui-monospace,Menlo,monospace; font-size:12.5px;
+         background:var(--card); border:1px solid var(--line); border-radius:6px; padding:10px; }
+  .hidden { display:none; }
+  a { color:var(--low); }
+</style>
+</head>
+<body>
+<main>
+  <h1>PR Reviewer</h1>
+  <p class="sub">Security, correctness and tests reviewers plus an editor agent, for any public GitHub PR.
+     <span id="cfg"></span></p>
+
+  <div class="card">
+    <label for="pr">Pull request</label>
+    <input id="pr" type="text" placeholder="owner/repo#123  or  https://github.com/owner/repo/pull/123" autocomplete="off">
+    <div class="row" id="reviewers">
+      <span class="muted">Reviewers:</span>
+      <label><input type="checkbox" value="security" checked> security</label>
+      <label><input type="checkbox" value="correctness" checked> correctness</label>
+      <label><input type="checkbox" value="tests" checked> tests</label>
+      <span class="muted">Editor:</span>
+      <label><input type="radio" name="editor" value="agent" checked> agent</label>
+      <label><input type="radio" name="editor" value="rules"> rules (no model call)</label>
+    </div>
+    <button id="previewBtn">Preview (no tokens used)</button>
+    <button id="runBtn" class="primary" disabled>Run review</button>
+    <span id="msg" class="muted"></span>
+  </div>
+
+  <div id="preview" class="hidden">
+    <h2>Preview</h2>
+    <div class="card" id="previewBody"></div>
+  </div>
+
+  <div id="live" class="hidden">
+    <h2>Progress</h2>
+    <div id="log"></div>
+  </div>
+
+  <div id="result" class="hidden"></div>
+
+  <h2>Past runs</h2>
+  <div class="card"><div class="scroll"><table id="history"><thead><tr>
+    <th>PR</th><th>Verdict</th><th class="n">Findings</th><th class="n">Tokens</th><th>Model</th><th>When</th>
+  </tr></thead><tbody></tbody></table></div>
+  <p class="muted" id="noHistory">No runs yet.</p></div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (n) => Number(n || 0).toLocaleString();
+
+function body() {
+  return {
+    pr: $('pr').value.trim(),
+    reviewers: [...document.querySelectorAll('#reviewers input[type=checkbox]:checked')].map((e) => e.value),
+    editor: document.querySelector('input[name=editor]:checked').value,
+  };
+}
+function detailText(d, status) {
+  if (typeof d === 'string') return d;
+  if (Array.isArray(d) && d.length) {
+    const e = d[0], field = (e.loc || []).slice(1).join('.');
+    return e.type === 'missing' || e.type === 'string_too_short'
+      ? `Please enter a ${field === 'pr' ? 'pull request' : field}.` : `${field}: ${e.msg}`;
+  }
+  return `Request failed (${status})`;
+}
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(detailText(data.detail, r.status));
+  return data;
+}
+const post = (path, b) => api(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b)});
+
+function setMsg(text, bad) { $('msg').textContent = text; $('msg').className = bad ? 'err' : 'muted'; }
+
+async function loadConfig() {
+  try {
+    const c = await api('/api/config');
+    $('cfg').textContent = `Model: ${c.model}` + (c.has_api_key ? '' : ' · ANTHROPIC_API_KEY not set on the server');
+  } catch (e) { $('cfg').textContent = ''; }
+}
+
+$('previewBtn').onclick = async () => {
+  $('runBtn').disabled = true; setMsg('Fetching the PR…');
+  try {
+    const p = await post('/api/preview', body());
+    setMsg('');
+    const extra = [
+      ...p.withheld.map((f) => `<li>${esc(f)} <span class="muted">(withheld: looks like a secrets file)</span></li>`),
+      ...p.skipped.map((s) => `<li>${esc(s.path)} <span class="muted">(skipped: ${esc(s.reason)})</span></li>`),
+    ].join('');
+    $('previewBody').innerHTML =
+      `<b>${esc(p.pr)}</b> <span class="muted">${esc(p.base)}…${esc(p.head)}</span>` +
+      `<p>${p.files.length} file(s) to review` +
+      (p.prompt_tokens_per_reviewer
+        ? ` · about ${fmt(p.prompt_tokens_per_reviewer)} prompt tokens per reviewer · at most ${p.max_model_calls} model calls` : '') +
+      `</p><p class="muted">Estimate only: agents also make tool calls, so real usage is usually higher.</p>` +
+      `<ul>${p.files.map((f) => `<li><code>${esc(f)}</code></li>`).join('')}${extra}</ul>`;
+    $('preview').classList.remove('hidden');
+    $('runBtn').disabled = p.files.length === 0;
+  } catch (e) { setMsg(e.message, true); }
+};
+
+$('runBtn').onclick = async () => {
+  $('runBtn').disabled = true; $('previewBtn').disabled = true;
+  $('result').classList.add('hidden'); $('log').textContent = '';
+  setMsg('Fetching the PR…');
+  try {
+    const {run_id} = await post('/api/runs', body());
+    setMsg(''); $('live').classList.remove('hidden');
+    follow(run_id);
+  } catch (e) { setMsg(e.message, true); $('previewBtn').disabled = false; $('runBtn').disabled = false; }
+};
+
+function follow(runId) {
+  const log = (t) => { $('log').append(document.createTextNode(t + '\n')); $('log').scrollTop = 1e9; };
+  const es = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);
+  let finished = false;
+  const finish = async () => {
+    if (finished) return; finished = true; es.close();
+    $('previewBtn').disabled = false; $('runBtn').disabled = false;
+    try { show(await api(`/api/runs/${encodeURIComponent(runId)}`)); } catch (e) { setMsg(e.message, true); }
+    loadHistory();
+  };
+  es.onmessage = (m) => {
+    const e = JSON.parse(m.data);
+    if (e.type === 'step') log(`${e.agent.padEnd(11)} ${({tool:'→',submit:'✓',thinking:'…'})[e.kind] || '·'} ${e.detail}`);
+    else if (e.type === 'agent_done') log(`${e.agent} ${e.ok ? 'finished' : 'FAILED'}`);
+    else if (e.type === 'status') log(e.message);
+    else if (e.type === 'error') { log('ERROR: ' + e.message); finish(); }
+    else if (e.type === 'done') finish();
+  };
+  es.onerror = () => { if (!finished) setTimeout(finish, 500); };
+}
+
+function show(d) {
+  if (d.status === 'error') { $('result').innerHTML = `<h2>Result</h2><p class="err">${esc(d.error)}</p>`; $('result').classList.remove('hidden'); return; }
+  const u = d.usage.total;
+  const agents = Object.entries(d.usage.agents).map(([n, a]) =>
+    `<tr><td>${esc(n)}</td><td class="n">${a.steps}</td><td class="n">${fmt(a.input_tokens)}</td>` +
+    `<td class="n">${fmt(a.cache_write_tokens)}</td><td class="n">${fmt(a.cache_read_tokens)}</td><td class="n">${fmt(a.output_tokens)}</td></tr>`).join('');
+  const findings = d.findings.map((c, i) => { const f = c.finding; return `
+    <div class="finding"><h3>${i + 1}. <span class="pill ${esc(f.severity)}">${esc(f.severity)}</span> ${esc(f.title)}</h3>
+      <div class="muted"><code>${esc(f.file)}:${f.line}</code> · found by ${c.reviewers.map(esc).join(', ')}</div>
+      <p>${esc(f.explanation)}</p><b>Evidence</b><pre>${esc(f.evidence)}</pre>
+      <b>Suggested fix</b><p>${esc(f.suggested_fix)}</p></div>`; }).join('');
+  const notes = [
+    ...d.incomplete_reasons.map((r) => `<li>${esc(r)}</li>`),
+    ...d.withheld.map((f) => `<li>${esc(f)} withheld (looks like a secrets file)</li>`),
+    ...d.skipped.map((s) => `<li>${esc(s.path)} skipped (${esc(s.reason)})</li>`),
+  ].join('');
+  $('result').innerHTML = `
+    <h2>Result</h2>
+    <div class="banner ${esc(d.verdict)}">${esc(d.verdict_text.replace(/\*\*/g, ''))}</div>
+    <div class="grid">
+      <div class="stat"><span class="muted">Model</span><b style="font-size:15px">${esc(d.model)}</b></div>
+      <div class="stat"><span class="muted">Fresh tokens</span><b>${fmt(u.fresh_tokens)}</b></div>
+      <div class="stat"><span class="muted">Read from cache</span><b>${fmt(u.cache_read_tokens)}</b></div>
+      <div class="stat"><span class="muted">Duration</span><b>${d.duration_s}s</b></div>
+      <div class="stat"><span class="muted">Files reviewed</span><b>${d.files_reviewed.length}</b></div>
+    </div>
+    <p>${['critical','high','medium','low'].map((s) => `<span class="pill ${s}">${d.counts[s] || 0} ${s}</span>`).join(' ')}
+       · reviewers: ${d.reviewers.map(esc).join(', ')} · editor: ${esc(d.editor)}</p>
+    ${notes ? `<h2>Not reviewed / incomplete</h2><ul>${notes}</ul>` : ''}
+    <h2>Findings (${d.findings.length})</h2>${findings || '<p class="muted">No supported findings. This does not mean the change is clean.</p>'}
+    <h2>Token usage by agent</h2>
+    <div class="scroll"><table><thead><tr><th>Agent</th><th class="n">Steps</th><th class="n">Input</th><th class="n">Cache writes</th><th class="n">Cache reads</th><th class="n">Output</th></tr></thead>
+    <tbody>${agents}<tr><th>total</th><th class="n">${u.steps}</th><th class="n">${fmt(u.input_tokens)}</th><th class="n">${fmt(u.cache_write_tokens)}</th><th class="n">${fmt(u.cache_read_tokens)}</th><th class="n">${fmt(u.output_tokens)}</th></tr></tbody></table></div>
+    <p><a href="/api/runs/${encodeURIComponent(d.id)}/report.md" target="_blank" rel="noopener">Open the Markdown report</a></p>`;
+  $('result').classList.remove('hidden');
+}
+
+async function loadHistory() {
+  try {
+    const rows = await api('/api/runs');
+    $('noHistory').classList.toggle('hidden', rows.length > 0);
+    $('history').querySelector('tbody').innerHTML = rows.map((r) => `<tr>
+      <td><a href="#" data-id="${esc(r.id)}">${esc(r.pr)}</a></td><td>${esc(r.verdict)}</td>
+      <td class="n">${r.findings}</td><td class="n">${fmt(r.fresh_tokens)}</td><td>${esc(r.model)}</td><td>${esc(r.started_at)}</td></tr>`).join('');
+  } catch (e) { /* history is optional */ }
+}
+$('history').onclick = async (ev) => {
+  const a = ev.target.closest('a[data-id]'); if (!a) return; ev.preventDefault();
+  try { show(await api(`/api/runs/${encodeURIComponent(a.dataset.id)}`)); window.scrollTo(0, $('result').offsetTop); }
+  catch (e) { setMsg(e.message, true); }
+};
+
+loadConfig(); loadHistory();
+</script>
+</body>
+</html>
